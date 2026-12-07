@@ -1,0 +1,223 @@
+# 自适应 AI 学习系统（小学数学）
+
+面向小学数学自学的多智能体学习系统：**学习者**打开即用（免注册），系统沿**知识图谱**诊断水平、规划下一步该练的**知识点**，由**出题**智能体按当前**难度档**生成**变式题**；作答后立即判分，**掌握度**随之更新，难度与路径自适应调整；答错或主动提问时，**Tutor** 以引导优先的方式陪学习者自己想出答案。
+
+本仓库为本科毕业设计的 MVP：10 个「20 以内加减法」**知识点**、五个智能体、完整学习循环（诊断→规划→练习→答疑）现场可演示。领域用语以 [`GLOSSARY.md`](GLOSSARY.md) 为准，编排架构见 [`docs/adr/0001-handwritten-agent-orchestration.md`](docs/adr/0001-handwritten-agent-orchestration.md)。
+
+## 架构
+
+五个智能体由**协调者**编排；编排逻辑手写，LLM 调用统一收在 provider 层之下（ADR-0001：不用 LangGraph，答辩要能讲清原理）。
+
+```mermaid
+flowchart LR
+    L["学习者<br/>浏览器 · 免注册匿名 ID"]
+    subgraph FE["前端 Vue 3 + Element Plus · :5173"]
+        UI["例题区 / 答题卡 / Tutor 对话 / 进度"]
+    end
+    subgraph BE["后端 FastAPI · :8000"]
+        API["HTTP 端点<br/>app/api.py"]
+        C["协调者（agent）<br/>app/coordinator.py"]
+        A1["学情分析（agent）<br/>app/mastery.py"]
+        A2["路径规划（agent）<br/>app/graph.py"]
+        A3["出题（agent）<br/>app/question_generation.py"]
+        A4["Tutor（agent）<br/>app/tutor.py"]
+        P["provider 层<br/>app/providers/"]
+        DB[("SQLite<br/>answer_records · generated_questions · tutor_messages")]
+    end
+    LLM["DeepSeek API<br/>或注入的假 provider"]
+
+    L --> UI --> API
+    API --> C
+    C -->|"诊断"| A1
+    C -->|"规划"| A2
+    C -->|"练习"| A3
+    C -->|"答疑"| A4
+    A3 --> P
+    A4 --> P
+    P --> LLM
+    C --> DB
+```
+
+| 智能体 | 职责 | 实现 |
+| --- | --- | --- |
+| **协调者** | 驱动学习循环的阶段流转，不保存会话状态；每次请求都从答题记录重新诊断 | `backend/app/coordinator.py` |
+| **学情分析** | 依据答题记录算各**知识点**的**掌握度**（最近 3 题滑动窗口正确率） | `backend/app/mastery.py`、`sliding_window.py` |
+| **路径规划** | 在**知识图谱**上选点：先修已满足且**掌握度**未达标者优先，达标则沿先修边前进 | `backend/app/graph.py`（`select_knowledge_point`） |
+| **出题** | 按**知识点** + **难度档**生成**变式题**，输出必须过程序化校验门；失败重试，重试耗尽降级为例题变形 | `backend/app/question_generation.py`、`question_validation.py`、`question_fallback.py` |
+| **Tutor** | 引导优先的答疑：只问小问题、不直接给答案；回复泄题则换成兜底提示 | `backend/app/tutor.py`、`tutor_guidance.py` |
+
+## 学习循环
+
+四个阶段由协调者按请求驱动，循环往复（**没有**长驻会话状态：中断后凭匿名 ID 回来即自然接上）。
+
+```mermaid
+flowchart LR
+    D["诊断<br/>学情分析刷新掌握度"] --> P["规划<br/>路径规划选点"]
+    P --> Q["练习<br/>出题 → 作答 → 判分 → 升降档"]
+    Q -->|"该点达标 / 需换点"| D
+    Q -->|"答错或主动提问"| T["答疑<br/>Tutor 引导，不泄露答案"]
+    T --> Q
+```
+
+- **诊断**：从答题记录重算各**知识点**的**掌握度**；新**学习者**以入口**知识点**、中性先验 0.5 起步（MVP 不做诊断题组）。
+- **规划**：先修依赖已满足、**掌握度**未达阈值（默认 0.8）的**知识点**优先；全部达标则标记完成，留在最后练过的点上温故。
+- **练习**：**出题**按**知识点**与当前**难度档**生成**变式题** → 学习者作答 → 程序判分 → **掌握度**更新 → 难度档升降（连对 2 题升档、答错 1 题降档）。
+- **答疑**：答错自动触发或学习者主动提问；**Tutor** 一次只问一个小问题，不公布答案。
+
+阈值都在 [`backend/app/data/config.json`](backend/app/data/config.json)，改配置不用改代码。
+
+## provider 解耦与降级
+
+所有 LLM 调用走 `backend/app/providers/` 的统一接口（`LLMProvider.complete(LLMRequest)`），生产实现是 `DeepSeekProvider`（外套最简重试），测试注入 `ScriptedProvider` / `ReferenceVariantProvider`，**自动化测试绝不联网**。换模型只换 provider 这一层。
+
+降级不是异常兜底，而是契约的一部分：
+
+| 场景 | 行为 |
+| --- | --- |
+| 出题：provider 超时 / 坏输出耗尽 3 次重试 | 用**例题**程序化变形出一道题，同样过校验门、同样按出题位缓存；`/api/question` 仍回 **200**，响应带 `degraded: true` |
+| 出题：连降级都做不出（内容配置异常） | 回 **503** + 中文原因，不泄露成 500——最后一道防线 |
+| 答疑：provider 故障 / 回复泄题 / 空回复 | 换成确定性兜底提示，照常 **200**，消息带 `degraded: true` |
+| 前端 | 出题降级与答疑降级共用一套提示样式与语气，分别说明是哪一端连不上；同一道题只提示一次，不阻塞作答 |
+
+降级是**逐位**的：出错题位固化降级题（不事后覆盖，否则取题与判分会错位），下一个出题位重新尝试 LLM，provider 恢复即自愈。
+
+## 快速开始
+
+前置：Python 3.11+、Node 20+。仓库根目录一键起前后端：
+
+```bash
+./start-dev.sh
+```
+
+脚本会按需创建 `backend/.venv` 并装 `.[dev]`、`npm ci` 装前端依赖，然后同时起后端 `:8000` 与前端 `:5173`（Vite 把 `/api` 代理到 8000，前端只访问一个源）。Ctrl-C 一起停。
+
+手动起也可以：
+
+```bash
+cd backend && python -m venv .venv && ./.venv/Scripts/python.exe -m pip install -e '.[dev]'
+./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000
+cd frontend && npm ci && npm run dev
+```
+
+环境变量：
+
+| 变量 | 作用 | 缺省 |
+| --- | --- | --- |
+| `DEEPSEEK_API_KEY` | 生产 provider 的 key。**不配也能完整演示**，只是题目来自例题变形、答疑走兜底提示 | 未配置时用 `_MissingKeyProvider`，应用照常启动 |
+| `ADAPTIVE_MATH_DB` | SQLite 文件路径 | `backend/data/learning.sqlite3` |
+
+## 演示动线（开题现场）
+
+1. 打开 <http://127.0.0.1:5173> —— 应看到「练习前先看例题」卡片（当前知识点的例题与讲解）、数学练习卡（第一道题）、Tutor 对话区、「我的进度」。
+2. 看例题讲解 → 在答题卡输入答案 → 提交。**答对**：出现「答对啦！」并换下一题；连续答对 2 题，标题里的难度从「中」升到「高」。**答错**：出现「再想想看」，Tutor 对话区自动出现一条引导语（只提问、不给答案）。
+3. 在 Tutor 输入框追问「为什么要先凑十？」——得到针对这道题的进一步引导；同一道题的对话会保留，换题才开新一段。
+4. 看「我的进度」：各**知识点**掌握度条、已掌握数量随作答变化；答完一个**知识点**后「正在学」会沿先修边前进。
+5. 刷新页面 —— 凭浏览器里的匿名 ID 回到同一进度，题目与对话不重来。
+6. 现场无网 / 无 key 时的降级演示：不配 `DEEPSEEK_API_KEY` 重启后端，全程仍能做题与答疑，题目上方与 Tutor 区各出现一句「暂时连不上」的统一提示，闭环不中断。
+
+## API 一览
+
+所有学习者端点用 `X-Learner-Id` 头标识匿名学习者（前端首次访问生成并存在 localStorage）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/knowledge-graph` | 公共内容：知识点、例题、先修边 |
+| GET | `/api/example` | 当前**知识点**的**例题**讲解（练习前可见） |
+| GET | `/api/question` | 当前**知识点**在**当前档**的下一道**变式题**（含 `difficulty`、`degraded`，不含答案） |
+| POST | `/api/answers` | 提交作答，立即返回对错；是否换点由协调者按掌握度重新规划 |
+| GET | `/api/answers` | 本人的答题记录（题目快照、难度、对错、时间） |
+| GET | `/api/progress` | 当前在练的知识点、已掌握数、各点掌握度 |
+| POST | `/api/tutor` | 答疑；`message` 为空表示「我答错了，引导我」 |
+| GET | `/api/tutor` | 当前题上的答疑历史（刷新后回看） |
+
+响应模型见 `backend/app/schemas.py`。
+
+## 数据模型
+
+SQLite 三张表（`backend/app/db.py`）：
+
+- `answer_records`：答题记录——学习者 ID、题目快照（ID/题面/知识点/难度档）、作答、对错、时间。**学习者的掌握度与难度档都由它推演，不另存状态。**
+- `generated_questions`：变式题缓存——按（知识点, 难度档, 档内第几题）唯一，含题面、答案、来源（`llm` / `fallback`）。内容是公共的，学习者之间共享同一道题；缓存是判分不错位的前提（LLM 输出不可复现）。
+- `tutor_messages`：答疑消息——按（学习者, 题目）归属，含角色、正文、是否降级、时间。
+
+内容骨架是人工整理的 10 个**知识点** / 11 条先修边 / 每点三档参考题与例题：`backend/app/data/knowledge_graph.json`。
+
+## 测试与质量门
+
+```bash
+cd backend
+./.venv/Scripts/python.exe -m pytest -q                       # 202 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
+./.venv/Scripts/python.exe -m mypy --strict app tests
+./.venv/Scripts/python.exe -m ruff check .
+./.venv/Scripts/python.exe -m ruff format --check .
+cd ../frontend && npm run build                               # vue-tsc 类型检查 + vite 构建
+```
+
+测试口径（见 `.scratch/adaptive-math-tutor/spec.md` 的 Testing Decisions）：**主缝隙是 HTTP API 层**，断言学习者看到的题、反馈、进度与落库快照；LLM 由脚本化假 provider 驱动并可注入超时/坏输出，真实 DeepSeek 不进自动化测试。规格授权的两处辅助缝隙（滑动窗口**掌握度**、图谱选点）做函数级测试；校验门、例题变形、泄题判定、难度档另有纯函数测试——都是无 I/O 的确定性算法，边界用例在 HTTP 层构造代价过高（略超出规格点名的两处，属有意扩展）。
+
+## 已知限制（如实说明）
+
+- **无 key 时的内容质量**：降级题来自例题程序化变形，题型单一；答疑是固定兜底提示。系统保证「闭环不中断」，不保证「讲解质量」。
+- **答错后 Tutor 引导的是「换过之后的新题」**：答错即降档、出题位随之推进，所以自动答疑讲的是当前这道更容易的题，而不是刚答错的那道；学习者提交的答案也不携带题目标识，极端情况下（两个标签页）重复提交会被判到当前新题上——前端已加提交防重入，服务端的题目定位口径列为待评审（见工单 15）。
+- **泄题判定是规则启发式**（`tutor_guidance.reveals_answer`）：隐蔽泄题可能漏判；模型偶发「等于 X」紧跟答案数字时可能误判，学习者会看到兜底提示但仍可继续解题。
+- **掌握度只是滑动窗口正确率**（最近 3 题，阈值 0.8），不是 ELO/遗忘曲线——那是正赛的模型演进对比。
+- **不做诊断题组**：新学习者从入口知识点、中性先验起步，前几题的表现决定后面去哪。
+- **调参偏紧**：窗口 3 / 阈值 0.8 / 连对 2 升档 ⇒ 掌握一个知识点要连对 3 题且含一道高档题；演示前可按需放宽 `config.json`。
+- **单机单实例**：SQLite、无部署/并发优化/移动端适配；这是 MVP 的明确范围外。
+- **前端无独立「问问 Tutor」按钮**：靠输入框 + 答错自动触发满足验收；换学习者需清浏览器 localStorage。
+- **口径调整只对真实 provider 有意义**：提示词已要求按人教版术语（如「进位」「退位」「凑十法」）表述，实际效果需用真实 key 人工冒烟，自动化测试只验证提示结构与降级契约。
+
+## 目录结构
+
+```
+backend/
+  app/
+    api.py                  HTTP 端点（只做适配）
+    coordinator.py          协调者：学习循环阶段流转 + 答疑编排
+    mastery.py  sliding_window.py   学情分析：掌握度
+    graph.py                路径规划选点 + 内容骨架校验
+    difficulty.py           难度档与出题位推演
+    question_generation.py  出题：调 provider、过校验门、重试
+    question_validation.py  校验门：算式正确性、数值范围、档位相符
+    question_fallback.py    出题降级：例题程序化变形
+    tutor.py  tutor_guidance.py     Tutor 与泄题判定
+    providers/              provider 层（deepseek / fake / retry）
+    db.py  models.py  records.py  content.py  config.py  schemas.py
+    data/                   config.json、knowledge_graph.json
+  tests/                    HTTP 缝隙测试 + 假 provider
+frontend/
+  src/App.vue               单页：例题区、答题卡、Tutor、进度
+  src/learner.ts            匿名学习者 ID（localStorage）
+docs/
+  adr/0001-…                手写编排 / provider 解耦的决策
+  agents/                   agent 协作约定（工单、triage、领域文档）
+GLOSSARY.md                 领域词汇表（写文档与命名先查它）
+start-dev.sh                一键起前后端
+```
+
+## 文档索引
+
+- [`GLOSSARY.md`](GLOSSARY.md)：领域用语，文档与代码命名以此为准
+- [`docs/adr/0001-handwritten-agent-orchestration.md`](docs/adr/0001-handwritten-agent-orchestration.md)：为什么手写编排、为什么 provider 要解耦
+- [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)、[`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)、[`docs/agents/domain.md`](docs/agents/domain.md)：agent 协作与工单约定
+- `AGENTS.md`：仓库级协作约定
+- `.scratch/adaptive-math-tutor/spec.md` 与 `.scratch/adaptive-math-tutor/issues/01…14-*.md`：规格与工单（本地设计材料，未纳入版本库）
+
+## MVP 规格验收对照
+
+对照 `.scratch/adaptive-math-tutor/spec.md` 的 User Stories 1–12（MVP 范围，13–21 属正赛）：
+
+| # | 验收标准 | 现状 | 落点 |
+| --- | --- | --- | --- |
+| 1 | 免注册直接开始 | ✅ | `frontend/src/learner.ts` 生成匿名 ID |
+| 2 | 先了解水平再开始 | ✅（按 MVP 口径：中性先验起步，不做诊断题组） | `mastery.analyse` + `config.json` 的 `neutral_prior_mastery` |
+| 3 | 系统决定下一步练哪个知识点 | ✅ | `graph.select_knowledge_point` |
+| 4 | 练习前看到例题讲解 | ✅ | `/api/example` + `App.vue` 例题区（随换点重取） |
+| 5 | 拿到围绕例题的变式题 | ✅（LLM 或降级变形） | `question_generation` / `question_fallback` |
+| 6 | 难度随表现升降 | ✅ | `difficulty.difficulty_after`（连对 2 升、答错 1 降） |
+| 7 | 提交后立即知道对错 | ✅ | `POST /api/answers` |
+| 8 | 答错时 Tutor 引导 | ✅ | 答错自动 `POST /api/tutor`，引导优先 + 泄题判定 |
+| 9 | 向 Tutor 追问 | ✅ | `POST /api/tutor` + 按题归属的历史 |
+| 10 | 看到各知识点掌握度 | ✅ | `/api/progress` + 进度卡 |
+| 11 | 中断后回来接着练 | ✅ | 状态全由答题记录推演，匿名 ID 续上 |
+| 12 | 贴合人教版教材表述 | ⚠️ 提示词已要求人教版术语与口径；真实效果依赖真实 provider，需有 key 人工冒烟 | `question_generation.SYSTEM_PROMPT`、`tutor.SYSTEM_PROMPT` |
