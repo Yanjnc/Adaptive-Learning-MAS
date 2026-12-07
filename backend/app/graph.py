@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from pydantic import BaseModel, ValidationError
 
 from app.models import Difficulty, KnowledgePoint, Question
+from app.question_validation import DifficultyBand
 
 
 class ContentError(ValueError):
@@ -36,12 +37,13 @@ class PracticeQuestion(BaseModel):
 
 
 class KnowledgePointNode(BaseModel):
-    """图谱节点：一个知识点及其例题、各难度档的练习题。"""
+    """图谱节点：一个知识点及其例题、各难度档的练习题与数值档。"""
 
     id: str
     name: str
     example: Example
     questions: list[PracticeQuestion]
+    difficulty_bands: dict[Difficulty, DifficultyBand]
 
     def question_at(self, difficulty: Difficulty, index: int) -> Question:
         """按难度档取该知识点的练习题；序号在档内循环，避免内容不够时越界。
@@ -99,6 +101,10 @@ def parse_graph(data: object) -> KnowledgeGraph:
         for difficulty in Difficulty:
             if not any(question.difficulty is difficulty for question in point.questions):
                 raise ContentError(f"知识点 {point.id} 缺少 {difficulty} 难度档的练习题")
+            if difficulty not in point.difficulty_bands:
+                raise ContentError(
+                    f"知识点 {point.id} 缺少 {difficulty} 难度档的数值档 difficulty_bands"
+                )
 
     # 拓扑排序既给出固定推进顺序，又顺带检测环。
     knowledge_point_order(graph)

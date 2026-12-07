@@ -2,6 +2,10 @@
 
 from fastapi.testclient import TestClient
 
+from app.content import load_knowledge_graph
+from app.models import Difficulty
+from app.question_validation import validate_question
+
 LEARNER_HEADERS = {"X-Learner-Id": "learner-a"}
 
 
@@ -37,3 +41,21 @@ def test_example_explanation_is_visible_before_practice(client: TestClient) -> N
 def test_knowledge_graph_endpoint_does_not_require_learner_id(client: TestClient) -> None:
     """图谱是公共内容，不依赖匿名学习者 ID。"""
     assert client.get("/api/knowledge-graph").status_code == 200
+
+
+def test_reference_questions_fit_their_difficulty_band() -> None:
+    """每个知识点的三道参考题都必须通过自己那一档的校验门。
+
+    这是数值档的护栏：band 不许乱填，否则参考题自己都过不了校验门，
+    出题 prompt 给出的「该档参考题」就成了反例。
+    """
+    graph = load_knowledge_graph()
+    checked = 0
+
+    for point in graph.knowledge_points:
+        for difficulty in Difficulty:
+            question = point.question_at(difficulty, 0)
+            validate_question(question.stem, question.answer, point.difficulty_bands[difficulty])
+            checked += 1
+
+    assert checked == len(graph.knowledge_points) * len(Difficulty)

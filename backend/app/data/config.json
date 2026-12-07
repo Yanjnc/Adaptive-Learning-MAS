@@ -3,5 +3,6 @@
   "mastery_threshold": 0.8,
   "neutral_prior_mastery": 0.5,
   "correct_streak_to_raise_difficulty": 2,
-  "wrong_streak_to_lower_difficulty": 1
+  "wrong_streak_to_lower_difficulty": 1,
+  "question_generation_attempts": 3
 }

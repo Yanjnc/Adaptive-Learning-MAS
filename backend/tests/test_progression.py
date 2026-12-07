@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from conftest import Learner
+from fake_questions import ReferenceVariantProvider
 from fastapi.testclient import TestClient
 
 from app.config import load_config
@@ -109,22 +110,22 @@ def test_completed_learner_keeps_practising_the_last_point(learner: Learner) -> 
 
 
 def test_progress_is_persisted_and_resumed_by_learner_id(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer_key: dict[str, int]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: ReferenceVariantProvider
 ) -> None:
     """中断后重新打开，凭同一个匿名 ID 回到上次进度，连下一道题都一致。"""
     db_path = tmp_path / "learning.sqlite3"
     monkeypatch.setenv("ADAPTIVE_MATH_DB", str(db_path))
 
-    with TestClient(create_app()) as first_session:
-        reopening = Learner(first_session, answer_key)
+    with TestClient(create_app(provider=provider)) as first_session:
+        reopening = Learner(first_session, provider)
         reopening.answer_correctly(LEARNER_HEADERS)
         reopening.answer_correctly(LEARNER_HEADERS)
         assert current_point(reopening, LEARNER_HEADERS) == "add-within-10"
         question_before = reopening.question(LEARNER_HEADERS)
 
     # 模拟关掉浏览器再打开：新的 TestClient、同一个匿名 ID、同一个 SQLite 文件。
-    with TestClient(create_app()) as reopened:
-        returned = Learner(reopened, answer_key)
+    with TestClient(create_app(provider=provider)) as reopened:
+        returned = Learner(reopened, provider)
         assert current_point(returned, LEARNER_HEADERS) == "add-within-10"
         assert returned.question(LEARNER_HEADERS) == question_before
 
@@ -159,8 +160,10 @@ def test_mastered_count_agrees_with_the_displayed_mastery(learner: Learner) -> N
 
 def test_new_knowledge_point_is_practised_at_medium_difficulty(learner: Learner) -> None:
     """新知识点从中档练起：还没表现可依据，先给中间的挑战。"""
-    assert learner.difficulty(LEARNER_HEADERS) == "medium"
-    assert learner.question(LEARNER_HEADERS)["id"] == "add-within-10-medium"
+    question = learner.question(LEARNER_HEADERS)
+
+    assert question["difficulty"] == "medium"
+    assert question["id"].startswith("gen:add-within-10:medium:")
 
 
 def test_consecutive_correct_answers_raise_the_difficulty(learner: Learner) -> None:
@@ -170,16 +173,18 @@ def test_consecutive_correct_answers_raise_the_difficulty(learner: Learner) -> N
 
     learner.answer_correctly(LEARNER_HEADERS)
 
-    assert learner.difficulty(LEARNER_HEADERS) == "high"
-    assert learner.question(LEARNER_HEADERS)["id"] == "add-within-10-high"
+    question = learner.question(LEARNER_HEADERS)
+    assert question["difficulty"] == "high"
+    assert question["id"].startswith("gen:add-within-10:high:")
 
 
 def test_a_wrong_answer_lowers_the_difficulty(learner: Learner) -> None:
     """答错降档：中档答错一题就换回低档题，让学习者先站稳再往上走。"""
     learner.answer_wrongly(LEARNER_HEADERS)
 
-    assert learner.difficulty(LEARNER_HEADERS) == "low"
-    assert learner.question(LEARNER_HEADERS)["id"] == "add-within-10-low"
+    question = learner.question(LEARNER_HEADERS)
+    assert question["difficulty"] == "low"
+    assert question["id"].startswith("gen:add-within-10:low:")
 
 
 def test_lowered_difficulty_climbs_back_after_consecutive_correct_answers(
@@ -214,7 +219,7 @@ def test_difficulty_restarts_at_medium_after_changing_knowledge_point(learner: L
 
 
 def test_difficulty_thresholds_come_from_config(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer_key: dict[str, int]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: ReferenceVariantProvider
 ) -> None:
     """阈值集中配置：把升档阈值改成 1 题，答对一题就升到高档，不改代码。"""
     config = tmp_path / "config.json"
@@ -234,8 +239,8 @@ def test_difficulty_thresholds_come_from_config(
     monkeypatch.setenv("ADAPTIVE_MATH_DB", str(tmp_path / "learning.sqlite3"))
     load_config.cache_clear()
     try:
-        with TestClient(create_app()) as client:
-            tuned = Learner(client, answer_key)
+        with TestClient(create_app(provider=provider)) as client:
+            tuned = Learner(client, provider)
             tuned.answer_correctly(LEARNER_HEADERS)
 
             assert tuned.difficulty(LEARNER_HEADERS) == "high"
@@ -244,7 +249,7 @@ def test_difficulty_thresholds_come_from_config(
 
 
 def test_records_saved_before_difficulty_existed_still_load(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer_key: dict[str, int]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: ReferenceVariantProvider
 ) -> None:
     """老库没有难度列也不丢历史：补列后老记录按中档读出来，接着练不受影响。"""
     db = tmp_path / "learning.sqlite3"
@@ -285,8 +290,8 @@ def test_records_saved_before_difficulty_existed_still_load(
             ),
         )
 
-    with TestClient(create_app()) as client:
-        old_learner = Learner(client, answer_key)
+    with TestClient(create_app(provider=provider)) as client:
+        old_learner = Learner(client, provider)
 
         records = old_learner.records(LEARNER_HEADERS)
         assert [record["difficulty"] for record in records] == ["medium"]

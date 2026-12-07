@@ -29,6 +29,9 @@ class AppConfig(BaseModel):
     neutral_prior_mastery: float = Field(
         ge=0, lt=1, description="中性先验掌握度：没练过的知识点的起步掌握度"
     )
+    question_generation_attempts: int = Field(
+        default=3, ge=1, description="出题失败（provider 报错或校验不合格）后最多尝试几次"
+    )
 
     @model_validator(mode="after")
     def _neutral_prior_below_threshold(self) -> Self:
