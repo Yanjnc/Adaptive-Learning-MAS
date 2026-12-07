@@ -12,6 +12,48 @@ class KnowledgePointOut(BaseModel):
     name: str
 
 
+class GraphExampleOut(BaseModel):
+    """图谱中随知识点一起下发的例题（不含 ID，前端只需讲解内容）。"""
+
+    stem: str
+    explanation: str
+
+
+class GraphKnowledgePointOut(BaseModel):
+    id: str
+    name: str
+    example: GraphExampleOut
+
+
+class GraphEdgeOut(BaseModel):
+    source: str
+    target: str
+
+
+class KnowledgeGraphOut(BaseModel):
+    knowledge_points: list[GraphKnowledgePointOut]
+    edges: list[GraphEdgeOut]
+
+
+class CurrentExampleOut(BaseModel):
+    """当前知识点的例题讲解，练习前可见。"""
+
+    knowledge_point: KnowledgePointOut
+    stem: str
+    explanation: str
+
+
+class ProgressOut(BaseModel):
+    """学习者在图谱上的当前位置，用于断点续练与进度视图。"""
+
+    knowledge_point: KnowledgePointOut
+    position: int
+    total_points: int
+    answered_at_current: int
+    questions_per_point: int
+    completed: bool
+
+
 class QuestionOut(BaseModel):
     """下发给学习者的题目：不含答案。"""
 

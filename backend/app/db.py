@@ -44,3 +44,12 @@ def ensure_schema() -> None:
             "CREATE INDEX IF NOT EXISTS idx_answer_records_learner "
             "ON answer_records (learner_id, id)"
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS learner_progress (
+                learner_id TEXT PRIMARY KEY,
+                position INTEGER NOT NULL,
+                answered_count INTEGER NOT NULL
+            )
+            """
+        )
