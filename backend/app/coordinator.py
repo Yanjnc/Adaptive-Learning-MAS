@@ -108,7 +108,7 @@ class Coordinator:
             draft = generator.generate(point, difficulty)
             source = "llm"
         except QuestionGenerationError:
-            draft = fallback_draft(point, difficulty)
+            draft = fallback_draft(point, difficulty, slot)
             source = "fallback"
 
         return save_generated(

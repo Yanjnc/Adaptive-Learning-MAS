@@ -104,3 +104,22 @@ def test_next_slot_retries_llm_after_a_fallback(db_path: Path) -> None:
     llm = get_generated("add-within-10", Difficulty.MEDIUM, 1)
     assert fallback is not None and fallback.source == "fallback"
     assert llm is not None and llm.source == "llm"
+
+
+def test_consecutive_fallback_questions_are_all_different(db_path: Path) -> None:
+    """降级期间连续作答三题，学习者看到的三道题面互不相同。"""
+    provider = ScriptedProvider([LLMTimeoutError("模拟超时")] * 9)
+
+    with TestClient(create_app(provider=provider)) as client:
+        stems: list[str] = []
+        for _ in range(3):
+            question = client.get("/api/question", headers=HEADERS).json()
+            stems.append(question["stem"])
+            client.post(
+                "/api/answers",
+                headers=HEADERS,
+                json={"answer": str(solve_stem(question["stem"]))},
+            )
+
+    assert len(set(stems)) == 3
+    assert len(provider.calls) == 9

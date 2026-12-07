@@ -1,4 +1,4 @@
-"""降级出题的纯函数行为：按例题确定性变形、保留题型、过校验门。"""
+"""降级出题的纯函数行为：按例题确定性变形、保留题型、按档位与出题位换题。"""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def test_every_point_and_band_produces_a_valid_variant() -> None:
     for point in graph.knowledge_points:
         for difficulty in Difficulty:
             band = point.difficulty_bands[difficulty]
-            draft = fallback_draft(point, difficulty)
+            draft = fallback_draft(point, difficulty, 0)
 
             assert draft.stem != point.example.stem
             validate_question(draft.stem, draft.answer, band)
@@ -36,7 +36,7 @@ def test_every_point_and_band_produces_a_valid_variant() -> None:
 
 def test_type_a_keeps_a_single_equality_without_unknown_operand() -> None:
     """A 型（求值）仍是单等式，未知数只在等号右边。"""
-    draft = fallback_draft(_point("add-within-10"), Difficulty.MEDIUM)
+    draft = fallback_draft(_point("add-within-10"), Difficulty.MEDIUM, 0)
 
     left, right = draft.stem.split("=")
     assert right.strip() == "?"
@@ -46,7 +46,7 @@ def test_type_a_keeps_a_single_equality_without_unknown_operand() -> None:
 
 def test_type_b_keeps_the_unknown_as_an_addend() -> None:
     """B 型（求未知加数）仍是「已知数 + ? = 和」。"""
-    draft = fallback_draft(_point("solve-unknown-addend"), Difficulty.MEDIUM)
+    draft = fallback_draft(_point("solve-unknown-addend"), Difficulty.MEDIUM, 0)
 
     left, right = draft.stem.split("=")
     assert right.strip().isdigit()
@@ -56,17 +56,40 @@ def test_type_b_keeps_the_unknown_as_an_addend() -> None:
 
 def test_type_c_keeps_two_equations_with_a_relation() -> None:
     """C 型（加减法关系）仍是两个等式，后式以 ? 结尾。"""
-    draft = fallback_draft(_point("add-subtract-relation"), Difficulty.MEDIUM)
+    draft = fallback_draft(_point("add-subtract-relation"), Difficulty.MEDIUM, 0)
 
     parts = draft.stem.split("，")
     assert len(parts) == 2
     assert parts[1].strip().endswith("= ?")
 
 
-def test_is_deterministic() -> None:
-    """同样的输入永远产出同一道题，测试才能断言。"""
+def test_slots_produce_different_questions_within_a_band() -> None:
+    """同一知识点同一档，slot 0/1/2 产出互不相同的题，降级期间能连续换题。"""
+    point = _point("subtract-within-20-borrow")
+
+    stems = {fallback_draft(point, Difficulty.MEDIUM, slot).stem for slot in range(3)}
+
+    assert len(stems) == 3
+
+
+def test_higher_band_picks_larger_numbers_than_lower_band() -> None:
+    """band 只表达范围，降级用池内数值大小体现档位：高档不小于低档。"""
+    point = _point("add-within-20-carry")
+
+    low = fallback_draft(point, Difficulty.LOW, 0)
+    high = fallback_draft(point, Difficulty.HIGH, 0)
+
+    assert low.stem != high.stem
+    assert sum(inspect_stem(high.stem).operands) >= sum(inspect_stem(low.stem).operands)
+
+
+def test_is_deterministic_across_bands_and_slots() -> None:
+    """同样的 (知识点, 档位, 出题位) 永远产出同一道题，测试才能断言。"""
     graph = load_knowledge_graph()
 
     for point in graph.knowledge_points:
         for difficulty in Difficulty:
-            assert fallback_draft(point, difficulty) == fallback_draft(point, difficulty)
+            for slot in range(3):
+                assert fallback_draft(point, difficulty, slot) == fallback_draft(
+                    point, difficulty, slot
+                )

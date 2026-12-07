@@ -2,7 +2,8 @@
 
 纯函数、无 I/O：不调 provider、不落库。产物同样要过校验门——这里自己解析
 例题、自己算答案，**不复用**校验门的私有实现，校验门才是独立的第二道检查。
-变形是确定性的：固定枚举顺序取第一个合格候选，同样输入永远得到同一道题。
+变形是确定性的：先把合格候选收进池、按数值排序，再按难度档与出题位取一道，
+同样输入永远得到同一道题；同一档内换出题位就能换题。
 """
 
 from __future__ import annotations
@@ -22,8 +23,23 @@ _FULL_WIDTH = str.maketrans(
 )
 _TOKEN = re.compile(r"\d+|[+\-?]")
 _DELTAS = (1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8, 9, -9, 10, -10)
+# 校验门允许 0，但 0 操作数会让练习题退化成「2 + 0」「2 - 2」；生成侧要求
+# 每个操作数至少为 1。这是收紧候选，不是放宽校验门。
+_MIN_OPERAND = 1
 
 _RefKind = Literal["result", "x", "y", "literal"]
+
+_TIER_RANK = {Difficulty.LOW: 0, Difficulty.MEDIUM: 1, Difficulty.HIGH: 2}
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    """一个通过校验门的降级候选；``magnitude`` 用于同档内按数值大小排序。"""
+
+    stem: str
+    answer: int
+    feature: str
+    magnitude: int
 
 
 @dataclass(frozen=True)
@@ -66,37 +82,51 @@ class _Relation:
 _Template = _Chain | _Unknown | _Relation
 
 
-def fallback_draft(point: KnowledgePointNode, difficulty: Difficulty) -> QuestionDraft:
+def fallback_draft(point: KnowledgePointNode, difficulty: Difficulty, slot: int) -> QuestionDraft:
     """把例题变形成一道不同的、落在目标难度档且过校验门的题。
 
-    先找保留进位/退位特征的候选，找不到再放宽为「只要过门」。枚举不出任何
-    候选说明内容配置异常，抛 ``QuestionGenerationError`` 让 503 兜底。
+    ``slot`` 是档内出题位：同一档连答时用它换题，避免降级期间反复出同一道。
+    先收集全部合格候选（异于例题且过校验门）；例题带进位/退位特征时，若池中
+    有同特征候选就收窄到这些候选。再按操作数之和升序排——band 只表达数值范围，
+    所以同一 band 内低档取更小的数、高档取更大的数，这是降级路径上唯一诚实的
+    档位梯度。最后用 ``tier_offset + slot`` 在池内取题；池空说明内容配置异常，
+    抛 ``QuestionGenerationError`` 让 503 兜底。
     """
     band = point.difficulty_bands[difficulty]
     template = _parse_example(point.example.stem)
     example = _normalise(point.example.stem)
     example_feature = _feature(template)
-    candidates = list(_candidates(template))
-    passes = (True, False) if example_feature != "none" else (False,)
 
-    for require_feature in passes:
-        for stem, answer, feature in candidates:
-            if _normalise(stem) == example:
-                continue
-            if require_feature and feature != example_feature:
-                continue
-            try:
-                validate_question(stem, answer, band)
-            except QuestionInvalid:
-                continue
-            return QuestionDraft(stem=stem, answer=answer)
+    pool: list[_Candidate] = []
+    for candidate in _candidates(template):
+        if _normalise(candidate.stem) == example:
+            continue
+        try:
+            validate_question(candidate.stem, candidate.answer, band)
+        except QuestionInvalid:
+            continue
+        pool.append(candidate)
 
-    raise QuestionGenerationError(
-        f"知识点 {point.id} 的例题 {point.example.stem!r} 在 {difficulty.value} 档变形不出合法题"
-    )
+    if not pool:
+        raise QuestionGenerationError(
+            f"知识点 {point.id} 的例题 {point.example.stem!r} "
+            f"在 {difficulty.value} 档变形不出合法题"
+        )
+
+    if example_feature != "none":
+        matching = [candidate for candidate in pool if candidate.feature == example_feature]
+        if matching:
+            pool = matching
+
+    pool.sort(key=lambda candidate: candidate.magnitude)
+
+    # 三档把池子均分成三段：低档从头部取，高档从靠后取；slot 在同一段内换题。
+    tier_offset = _TIER_RANK[difficulty] * (len(pool) // 3)
+    chosen = pool[(tier_offset + slot) % len(pool)]
+    return QuestionDraft(stem=chosen.stem, answer=chosen.answer)
 
 
-def _candidates(template: _Template) -> Iterator[tuple[str, int, str]]:
+def _candidates(template: _Template) -> Iterator[_Candidate]:
     if isinstance(template, _Chain):
         yield from _chain_candidates(template)
     elif isinstance(template, _Unknown):
@@ -105,47 +135,57 @@ def _candidates(template: _Template) -> Iterator[tuple[str, int, str]]:
         yield from _relation_candidates(template)
 
 
-def _chain_candidates(template: _Chain) -> Iterator[tuple[str, int, str]]:
+def _chain_candidates(template: _Chain) -> Iterator[_Candidate]:
     count = len(template.operands)
     for delta in _DELTAS:
         for index in range(count):
             operands = list(template.operands)
             operands[index] += delta
-            if operands[index] < 0:
+            if operands[index] < _MIN_OPERAND:
                 continue
             answer = _evaluate_chain(tuple(operands), template.operators)
             if answer is None:
                 continue
             stem = _format_chain(tuple(operands), template.operators)
-            yield stem, answer, _chain_feature(tuple(operands), template.operators)
+            yield _Candidate(
+                stem=stem,
+                answer=answer,
+                feature=_chain_feature(tuple(operands), template.operators),
+                magnitude=sum(operands),
+            )
 
 
-def _unknown_candidates(template: _Unknown) -> Iterator[tuple[str, int, str]]:
+def _unknown_candidates(template: _Unknown) -> Iterator[_Candidate]:
     for delta in _DELTAS:
         for target in ("known", "total"):
             known = template.known + (delta if target == "known" else 0)
             total = template.total + (delta if target == "total" else 0)
-            if known < 0 or total < 0:
-                continue
             answer = total - known
-            if answer < 0:
+            if known < _MIN_OPERAND or answer < _MIN_OPERAND:
                 continue
             stem = _format_unknown(known, template.unknown_on_left, total)
-            yield stem, answer, _binary_feature("+", known, answer)
+            yield _Candidate(
+                stem=stem,
+                answer=answer,
+                feature=_binary_feature("+", known, answer),
+                magnitude=known + answer,
+            )
 
 
-def _relation_candidates(template: _Relation) -> Iterator[tuple[str, int, str]]:
+def _relation_candidates(template: _Relation) -> Iterator[_Candidate]:
     for delta in _DELTAS:
         for target in ("x", "y"):
             x = template.x + (delta if target == "x" else 0)
             y = template.y + (delta if target == "y" else 0)
-            if x < 0 or y < 0:
+            if x < _MIN_OPERAND or y < _MIN_OPERAND:
                 continue
             result = _apply(template.operator, x, y)
             if result is None:
                 continue
             left = _resolve(template.target_left, result, x, y)
             right = _resolve(template.target_right, result, x, y)
+            if left < _MIN_OPERAND or right < _MIN_OPERAND:
+                continue
             answer = _apply(template.target_operator, left, right)
             if answer is None:
                 continue
@@ -153,7 +193,12 @@ def _relation_candidates(template: _Relation) -> Iterator[tuple[str, int, str]]:
                 f"{x} {template.operator} {y} = {result}"
                 f"，{left} {template.target_operator} {right} = ?"
             )
-            yield stem, answer, _binary_feature(template.operator, x, y)
+            yield _Candidate(
+                stem=stem,
+                answer=answer,
+                feature=_binary_feature(template.operator, x, y),
+                magnitude=x + y,
+            )
 
 
 def _feature(template: _Template) -> str:
