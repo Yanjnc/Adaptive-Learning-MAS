@@ -16,7 +16,7 @@
       "difficulty_bands": {
         "low": { "terms": [2], "max_operand": 10, "max_result": 10 },
         "medium": { "terms": [2], "max_operand": 10, "max_result": 10 },
-        "high": { "terms": [2], "max_operand": 10, "max_result": 10 }
+        "high": { "terms": [2, 3], "max_operand": 10, "max_result": 10 }
       }
     },
     {
@@ -45,7 +45,7 @@
       "difficulty_bands": {
         "low": { "terms": [2], "max_operand": 10, "max_result": 10 },
         "medium": { "terms": [2], "max_operand": 10, "max_result": 10 },
-        "high": { "terms": [2], "max_operand": 10, "max_result": 10 }
+        "high": { "terms": [2, 3], "max_operand": 10, "max_result": 10 }
       }
     },
     {
@@ -98,7 +98,7 @@
       "difficulty_bands": {
         "low": { "terms": [2], "max_operand": 19, "max_result": 20 },
         "medium": { "terms": [2], "max_operand": 19, "max_result": 20 },
-        "high": { "terms": [2], "max_operand": 19, "max_result": 20 }
+        "high": { "terms": [2, 3], "max_operand": 19, "max_result": 20 }
       }
     },
     {
@@ -161,7 +161,7 @@
       "difficulty_bands": {
         "low": { "terms": [2], "max_operand": 19, "max_result": 20 },
         "medium": { "terms": [2], "max_operand": 19, "max_result": 20 },
-        "high": { "terms": [2], "max_operand": 19, "max_result": 20 }
+        "high": { "terms": [2, 3], "max_operand": 20, "max_result": 20 }
       }
     },
     {

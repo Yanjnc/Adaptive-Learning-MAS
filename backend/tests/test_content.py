@@ -1,10 +1,11 @@
 """内容骨架经 HTTP 加载与消费：知识图谱可查、例题讲解在练习前可见。"""
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.content import load_knowledge_graph
 from app.models import Difficulty
-from app.question_validation import validate_question
+from app.question_validation import QuestionInvalid, validate_question
 
 LEARNER_HEADERS = {"X-Learner-Id": "learner-a"}
 
@@ -59,3 +60,20 @@ def test_reference_questions_fit_their_difficulty_band() -> None:
             checked += 1
 
     assert checked == len(graph.knowledge_points) * len(Difficulty)
+
+
+def test_high_tier_accepts_three_terms_where_lower_tiers_reject() -> None:
+    """档位不是摆设：同一道三项题在低/中档算「档位不符」，在高档才放行。
+
+    这条用例证明校验门真的按被请求的档位取 band，而不是拿一份通用规则糊过去。
+    """
+    point = next(
+        known for known in load_knowledge_graph().knowledge_points if known.id == "add-within-10"
+    )
+    stem, answer = "1 + 2 + 3 = ?", 6
+
+    for difficulty in (Difficulty.LOW, Difficulty.MEDIUM):
+        with pytest.raises(QuestionInvalid, match="档位不符"):
+            validate_question(stem, answer, point.difficulty_bands[difficulty])
+
+    validate_question(stem, answer, point.difficulty_bands[Difficulty.HIGH])

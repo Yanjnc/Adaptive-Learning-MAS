@@ -29,9 +29,7 @@ class GeneratedQuestion:
     source: str
 
 
-def generated_question_id(
-    knowledge_point_id: str, difficulty: Difficulty, slot: int
-) -> str:
+def generated_question_id(knowledge_point_id: str, difficulty: Difficulty, slot: int) -> str:
     """生成题的稳定 ID：同一出题位永远得到同一个 ID，便于缓存与复盘。"""
     return f"gen:{knowledge_point_id}:{difficulty.value}:{slot}"
 

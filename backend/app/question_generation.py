@@ -56,9 +56,7 @@ class QuestionGenerator:
             except (LLMProviderError, QuestionInvalid) as exc:
                 last_error = str(exc)
 
-        raise QuestionGenerationError(
-            f"连续 {self._max_attempts} 次生成未通过校验：{last_error}"
-        )
+        raise QuestionGenerationError(f"连续 {self._max_attempts} 次生成未通过校验：{last_error}")
 
 
 def build_request(point: KnowledgePointNode, difficulty: Difficulty) -> LLMRequest:

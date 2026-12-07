@@ -27,6 +27,10 @@ class DifficultyBand(BaseModel):
 
     由内容配置按知识点、按档位给出；校验门只按被请求的那一档取 band，
     因此「档位相符」就是「题面落在这份 band 里」。
+
+    同一知识点的三档可以取相同数值：像「20以内进位加法」的每一档都必须进位，
+    数值范围本来就被知识点语义钉死，硬拆成区间只会误杀合法题。档位差异那时
+    由出题 prompt 的语义引导承担，band 只负责算术与范围这道硬门槛。
     """
 
     terms: list[int] = Field(min_length=1, description="该档允许的运算项数（如 [2] 或 [3]）")
@@ -170,9 +174,7 @@ def _check_operands(expression: _Expression, band: DifficultyBand) -> None:
     """每个已知操作数都不能超过该档的操作数上限。"""
     for operand in expression.operands:
         if operand is not None and operand > band.max_operand:
-            raise QuestionInvalid(
-                f"数值越界: 操作数 {operand} 超过难度档上限 {band.max_operand}"
-            )
+            raise QuestionInvalid(f"数值越界: 操作数 {operand} 超过难度档上限 {band.max_operand}")
 
 
 def _evaluate(expression: _Expression, band: DifficultyBand) -> int:

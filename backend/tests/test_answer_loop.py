@@ -92,8 +92,6 @@ def test_learner_id_is_required(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("submitted", ["8", "七"])
-def test_any_wrong_submission_is_feedback_not_an_error(
-    learner: Learner, submitted: str
-) -> None:
+def test_any_wrong_submission_is_feedback_not_an_error(learner: Learner, submitted: str) -> None:
     """数字答错与乱填都走同一条“答错”反馈路径。"""
     assert learner.submit(LEARNER_A_HEADERS, submitted) == {"correct": False}
