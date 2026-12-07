@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import { getLearnerId } from './learner'
 
@@ -18,6 +18,8 @@ const question = ref<Question | null>(null)
 const answer = ref('')
 const feedback = ref<Feedback | null>(null)
 const error = ref('')
+const feedbackTitle = computed(() => (feedback.value?.correct ? '答对啦！' : '再想想看'))
+const feedbackType = computed(() => (feedback.value?.correct ? 'success' : 'warning'))
 
 onMounted(async () => {
   try {
@@ -82,8 +84,8 @@ async function submitAnswer(): Promise<void> {
         <el-alert
           v-if="feedback"
           class="feedback"
-          :title="feedback.correct ? '答对啦！' : '再想想看'"
-          :type="feedback.correct ? 'success' : 'warning'"
+          :title="feedbackTitle"
+          :type="feedbackType"
           show-icon
         />
       </template>

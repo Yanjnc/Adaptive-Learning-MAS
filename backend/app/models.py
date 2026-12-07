@@ -29,7 +29,6 @@ class Question(BaseModel):
 class AnswerRecord(BaseModel):
     """答题记录：题目快照、作答、对错、时间，按匿名学习者 ID 归属。"""
 
-    id: int
     learner_id: str
     question_id: str
     question_stem: str

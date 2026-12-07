@@ -45,7 +45,6 @@ def records_for_learner(learner_id: str) -> list[AnswerRecord]:
 
     return [
         AnswerRecord(
-            id=row["id"],
             learner_id=row["learner_id"],
             question_id=row["question_id"],
             question_stem=row["question_stem"],
