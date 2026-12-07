@@ -20,6 +20,9 @@ from app.schemas import (
     KnowledgePointOut,
     ProgressOut,
     QuestionOut,
+    TutorAskIn,
+    TutorMessageOut,
+    TutorReplyOut,
 )
 
 
@@ -82,5 +85,27 @@ def build_router(coordinator: Coordinator) -> APIRouter:
     ) -> list[AnswerRecordOut]:
         """当前匿名学习者的答题记录，按提交顺序。"""
         return [AnswerRecordOut.from_record(record) for record in records_for_learner(learner_id)]
+
+    @router.post("/tutor", response_model=TutorReplyOut)
+    def ask_tutor(
+        request: TutorAskIn,
+        learner_id: str = Header(alias="X-Learner-Id"),
+    ) -> TutorReplyOut:
+        """答疑：就当前题向 Tutor 提问；``message`` 为空即「我答错了，引导我」。
+
+        provider 故障或回复泄题都会降级为兜底提示并照常回 200——答疑绝不
+        把学习者挡在 500 前面。
+        """
+        return TutorReplyOut.from_exchange(coordinator.ask_tutor(learner_id, request.message))
+
+    @router.get("/tutor", response_model=list[TutorMessageOut])
+    def get_tutor_history(
+        learner_id: str = Header(alias="X-Learner-Id"),
+    ) -> list[TutorMessageOut]:
+        """当前题上的答疑对话历史，按时间顺序，供刷新后回看。"""
+        return [
+            TutorMessageOut.from_message(message)
+            for message in coordinator.tutor_history(learner_id)
+        ]
 
     return router

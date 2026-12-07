@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 
 import { getLearnerId } from './learner'
 
@@ -35,11 +35,26 @@ interface Progress {
   mastery: MasteryEntry[]
 }
 
+type TutorRole = 'learner' | 'tutor'
+
+interface TutorMessage {
+  role: TutorRole
+  text: string
+  degraded: boolean
+  created_at: string
+}
+
 const difficultyLabels: Record<Difficulty, string> = {
   low: '低',
   medium: '中',
   high: '高',
 }
+
+/**
+ * 兜底提示的统一文案：讲解服务连不上时只出现这一句。
+ * 工单 09 会统一各处降级提示的措辞，届时只改这里。
+ */
+const DEGRADED_NOTE = '讲解服务暂时连不上，先给你一条备用提示。'
 
 const learnerId = getLearnerId()
 const question = ref<Question | null>(null)
@@ -48,6 +63,11 @@ const answer = ref('')
 const feedback = ref<Feedback | null>(null)
 const error = ref('')
 const progressError = ref('')
+const tutorMessages = ref<TutorMessage[]>([])
+const tutorDraft = ref('')
+const tutorError = ref('')
+const tutorBusy = ref(false)
+const tutorLog = ref<HTMLElement | null>(null)
 const feedbackTitle = computed(() => (feedback.value?.correct ? '答对啦！' : '再想想看'))
 const feedbackType = computed(() => (feedback.value?.correct ? 'success' : 'warning'))
 const difficultyText = computed(() => {
@@ -60,10 +80,13 @@ const positionText = computed(() => {
   const point = progress.value.knowledge_point
   return `正在学：${point.name}（已掌握 ${progress.value.mastered_points} / ${progress.value.total_points} 个）`
 })
+/** 已经有兜底回复时提示一次，避免每条降级消息都刷一句。 */
+const degradedVisible = computed(() => tutorMessages.value.some((entry) => entry.degraded))
 
 onMounted(async () => {
   await loadQuestion()
   await loadProgress()
+  await loadTutorHistory()
 })
 
 async function loadQuestion(): Promise<void> {
@@ -93,6 +116,7 @@ async function loadProgress(): Promise<void> {
 async function submitAnswer(): Promise<void> {
   feedback.value = null
   error.value = ''
+  const previousQuestionId = question.value?.id
   try {
     const response = await fetch('/api/answers', {
       method: 'POST',
@@ -107,9 +131,63 @@ async function submitAnswer(): Promise<void> {
     answer.value = ''
     // 掌握度与难度档刚被更新：取下一道题，进度视图跟着刷新。
     await Promise.all([loadQuestion(), loadProgress()])
+    // 题目变了（答对推进或答错降档换题）就换一段对话；同一道题则接着聊。
+    if (question.value?.id !== previousQuestionId) await loadTutorHistory()
+    // 答错了自动请 Tutor 引导一次；答对不打扰。
+    if (!feedback.value.correct) await askTutor('')
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '提交失败'
   }
+}
+
+async function loadTutorHistory(): Promise<void> {
+  try {
+    const response = await fetch('/api/tutor', {
+      headers: { 'X-Learner-Id': learnerId },
+    })
+    if (!response.ok) throw new Error(`加载对话失败（${response.status}）`)
+    tutorMessages.value = (await response.json()) as TutorMessage[]
+    tutorError.value = ''
+    await scrollTutorToBottom()
+  } catch (caught) {
+    tutorError.value = caught instanceof Error ? caught.message : '加载对话失败'
+  }
+}
+
+async function askTutor(message: string): Promise<void> {
+  const text = message.trim()
+  tutorError.value = ''
+  tutorBusy.value = true
+  try {
+    const response = await fetch('/api/tutor', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Learner-Id': learnerId,
+      },
+      body: JSON.stringify({ message: text }),
+    })
+    if (!response.ok) throw new Error(`提问失败（${response.status}）`)
+    // 空消息进入是幂等的：重拉历史比本地追加更可靠，也不会重复自动提示。
+    await loadTutorHistory()
+  } catch (caught) {
+    tutorError.value = caught instanceof Error ? caught.message : '提问失败'
+  } finally {
+    tutorBusy.value = false
+  }
+}
+
+async function sendTutorMessage(): Promise<void> {
+  if (tutorBusy.value || tutorDraft.value.trim() === '') return
+  const message = tutorDraft.value
+  tutorDraft.value = ''
+  await askTutor(message)
+}
+
+async function scrollTutorToBottom(): Promise<void> {
+  await nextTick()
+  const log = tutorLog.value
+  if (log !== null) log.scrollTop = log.scrollHeight
 }
 
 function masteryPercent(mastery: number): number {
@@ -155,6 +233,51 @@ function masteryPercent(mastery: number): number {
       </template>
     </el-card>
 
+    <el-card v-if="question" class="tutor-card">
+      <template #header>
+        <div class="header">
+          <span>Tutor 小助手 — 引导你想出答案，不直接告诉你</span>
+        </div>
+      </template>
+
+      <p v-if="degradedVisible" class="degraded-note">{{ DEGRADED_NOTE }}</p>
+
+      <div ref="tutorLog" class="tutor-log">
+        <p v-if="tutorMessages.length === 0" class="tutor-empty">
+          算错了也没关系，点“问问 Tutor”，或者直接说出你的卡点。
+        </p>
+        <div
+          v-for="(entry, index) in tutorMessages"
+          :key="index"
+          class="bubble-row"
+          :class="entry.role"
+        >
+          <span class="bubble" :class="entry.role">{{ entry.text }}</span>
+        </div>
+      </div>
+
+      <p v-if="tutorError" class="error">{{ tutorError }}</p>
+
+      <div class="tutor-input-row">
+        <el-input
+          v-model="tutorDraft"
+          size="large"
+          placeholder="说说你卡在哪一步"
+          :disabled="tutorBusy"
+          @keyup.enter="sendTutorMessage"
+        />
+        <el-button
+          type="primary"
+          size="large"
+          plain
+          :loading="tutorBusy"
+          @click="sendTutorMessage"
+        >
+          发送
+        </el-button>
+      </div>
+    </el-card>
+
     <el-card class="progress-card">
       <template #header><span>我的进度</span></template>
 
@@ -190,10 +313,12 @@ function masteryPercent(mastery: number): number {
 }
 
 .practice,
+.tutor-card,
 .progress-card {
   width: min(560px, 100%);
 }
 
+.tutor-card,
 .progress-card {
   margin-top: 20px;
 }
@@ -222,6 +347,66 @@ function masteryPercent(mastery: number): number {
 
 .feedback {
   margin-top: 20px;
+}
+
+.degraded-note {
+  margin: 0 0 4px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #fdf6ec;
+  color: #b88230;
+  font-size: 13px;
+}
+
+.tutor-log {
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 8px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tutor-empty {
+  margin: 8px 0;
+  color: #909399;
+  font-size: 13px;
+}
+
+.bubble-row {
+  display: flex;
+}
+
+.bubble-row.learner {
+  justify-content: flex-end;
+}
+
+.bubble {
+  display: inline-block;
+  max-width: 85%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bubble.tutor {
+  background: #f4f4f5;
+  color: #303133;
+  border-top-left-radius: 2px;
+}
+
+.bubble.learner {
+  background: #ecf5ff;
+  color: #1d3a5f;
+  border-top-right-radius: 2px;
+}
+
+.tutor-input-row {
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
 }
 
 .position {

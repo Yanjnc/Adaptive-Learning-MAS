@@ -1,0 +1,113 @@
+"""Tutor 智能体：以小学生能理解的口吻做引导性答疑。
+
+提示词要求「引导优先、不直接给出答案」，但提示词永远不能当保证：回复是否
+泄露答案由 ``app.tutor_guidance.reveals_answer`` 在程序侧再判一次，命中就
+换成 ``fallback_hint`` 的确定性提示。provider 报错、回复为空同样兜底，练习
+循环因此不会被答疑拖垮（与出题降级同一套思路，见 coordinator）。
+
+提示里的 ``角色: Tutor`` / ``知识点:`` / ``题目:`` / ``例题:`` /
+``例题讲解:`` 是稳定结构化标记，测试与假 provider 靠它认出答疑请求，不必
+解析自然语言（沿用出题提示的约定）。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from app.graph import KnowledgePointNode
+from app.models import Question
+from app.providers import LLMProvider, LLMProviderError, LLMRequest
+from app.tutor_guidance import reveals_answer
+from app.tutor_messages import TutorMessage
+
+SYSTEM_PROMPT = (
+    "你是小学数学 Tutor，陪小学生想明白一道错题。"
+    "引导优先，不直接给出答案：用提问、类比和例题一步一步带他想，"
+    "一次只问一个小问题，用小学生能听懂的话。"
+    "不要说出最终答案，也不要替他把计算做完。"
+    "只输出要对小学生说的那段话，不要 JSON、不要标题、不要解释你的做法。"
+)
+
+
+class TutorError(Exception):
+    """provider 报错，或回复不可用（空/只有空白）——由协调者换成兜底提示。"""
+
+
+@dataclass(frozen=True)
+class TutorReply:
+    """一次答疑的结果：对学习者说的话，以及是否用了兜底提示。"""
+
+    text: str
+    degraded: bool
+
+
+class Tutor:
+    """Tutor（agent）：拼提示、调一次 provider、守住「不泄露答案」这条线。"""
+
+    def __init__(self, provider: LLMProvider) -> None:
+        self._provider = provider
+
+    def reply(
+        self,
+        point: KnowledgePointNode,
+        question: Question,
+        history: Sequence[TutorMessage],
+        message: str | None,
+    ) -> TutorReply:
+        """给出引导回复；provider 只调用一次（生产 provider 自己包了重试）。
+
+        失败或回复无用抛 ``TutorError``；回复明确泄题时换成内置兜底提示。
+        泄题走 ``degraded=True``：学习者看到的不是模型原话，值得如实标注。
+        """
+        request = build_request(point, question, history, message)
+        try:
+            raw = self._provider.complete(request)
+        except LLMProviderError as exc:
+            raise TutorError(f"答疑调用失败: {exc}") from exc
+
+        text = raw.strip()
+        if not text:
+            raise TutorError("答疑回复为空")
+        if reveals_answer(text, question.answer):
+            return TutorReply(text=fallback_hint(point.example.stem, question.stem), degraded=True)
+        return TutorReply(text=text, degraded=False)
+
+
+def fallback_hint(example_stem: str, question_stem: str) -> str:
+    """确定性兜底提示：引用例题与当前题面，不调 LLM、不含最终答案。
+
+    纯函数：同样输入永远得到同一句提示。
+    """
+    return (
+        f"先别急着算完。看看例题：{example_stem}。"
+        f"再读一遍这道题：{question_stem}。你觉得第一步该先算什么？"
+    )
+
+
+def build_request(
+    point: KnowledgePointNode,
+    question: Question,
+    history: Sequence[TutorMessage],
+    message: str | None,
+) -> LLMRequest:
+    """拼答疑提示：稳定标记 + 例题 + 对话历史 + 学习者这次的话。"""
+    lines = [
+        "角色: Tutor",
+        f"知识点: {point.id}",
+        f"知识点名称: {point.name}",
+        f"题目: {question.stem}",
+        f"例题: {point.example.stem}",
+        f"例题讲解: {point.example.explanation}",
+        "对话历史:",
+    ]
+    if history:
+        lines.extend(
+            f"- {'学习者' if entry.role == 'learner' else 'Tutor'}: {entry.text}"
+            for entry in history
+        )
+    else:
+        lines.append("- （还没有对话）")
+    said = message.strip() if message and message.strip() else "（我答错了，想请你引导我）"
+    lines.append(f"学习者这次的话: {said}")
+    return LLMRequest(system=SYSTEM_PROMPT, user="\n".join(lines))
