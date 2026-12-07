@@ -1,3 +1,5 @@
+> ⚠️ **分支提示**：当前 `main` 分支为早期版本（代码仅到工单 01）。完整 MVP 代码请查看 [`integration/adaptive-math-tutor`](https://github.com/Yanjnc/Adaptive-Learning-MAS/tree/integration/adaptive-math-tutor) 分支；本页 README 描述的是该完整版本。
+
 # 自适应 AI 学习系统（小学数学）
 
 面向小学数学自学的多智能体学习系统：**学习者**打开即用（免注册），系统沿**知识图谱**诊断水平、规划下一步该练的**知识点**，由**出题**智能体按当前**难度档**生成**变式题**；作答后立即判分，**掌握度**随之更新，难度与路径自适应调整；答错或主动提问时，**Tutor** 以引导优先的方式陪学习者自己想出答案。
@@ -201,7 +203,7 @@ start-dev.sh                一键起前后端
 - [`docs/adr/0001-handwritten-agent-orchestration.md`](docs/adr/0001-handwritten-agent-orchestration.md)：为什么手写编排、为什么 provider 要解耦
 - [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)、[`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)、[`docs/agents/domain.md`](docs/agents/domain.md)：agent 协作与工单约定
 - `AGENTS.md`：仓库级协作约定
-- `.scratch/adaptive-math-tutor/spec.md` 与 `.scratch/adaptive-math-tutor/issues/01…14-*.md`：规格与工单（本地设计材料，未纳入版本库）
+- `.scratch/adaptive-math-tutor/spec.md` 与 `.scratch/adaptive-math-tutor/issues/01…15-*.md`：规格与工单（已纳入版本库；其中工单 01–09 `resolved`，10–15 `needs-triage`）
 
 ## MVP 规格验收对照
 
