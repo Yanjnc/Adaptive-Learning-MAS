@@ -98,6 +98,7 @@ class Coordinator:
             stem=generated.stem,
             answer=generated.answer,
             difficulty=generated.difficulty,
+            degraded=generated.source == "fallback",
         )
 
     def _generate_and_store(

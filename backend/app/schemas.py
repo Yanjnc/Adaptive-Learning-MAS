@@ -85,12 +85,17 @@ class ProgressOut(BaseModel):
 
 
 class QuestionOut(BaseModel):
-    """下发给学习者的题目：不含答案，但带上难度档，方便界面标注与测试断言。"""
+    """下发给学习者的题目：不含答案，但带上难度档与降级标记。
+
+    ``degraded`` 为 true 表示这道题来自降级路径（LLM 不可用时的例题变形），
+    界面应统一提示「备用题」，让学习者知道变化的原因；难度档照常标注。
+    """
 
     id: str
     knowledge_point: KnowledgePointOut
     stem: str
     difficulty: Difficulty
+    degraded: bool
 
     @classmethod
     def from_question(cls, question: Question) -> QuestionOut:
@@ -102,6 +107,7 @@ class QuestionOut(BaseModel):
             ),
             stem=question.stem,
             difficulty=question.difficulty,
+            degraded=question.degraded,
         )
 
 
