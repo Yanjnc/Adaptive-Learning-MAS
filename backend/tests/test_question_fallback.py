@@ -93,3 +93,37 @@ def test_is_deterministic_across_bands_and_slots() -> None:
                 assert fallback_draft(point, difficulty, slot) == fallback_draft(
                     point, difficulty, slot
                 )
+
+
+def test_no_carry_point_never_emits_a_carry_question() -> None:
+    """不进位加法不许出进位题：首操作数保持十几，个位相加必须不满十。"""
+    point = _point("add-within-20-no-carry")
+
+    for difficulty in Difficulty:
+        draft = fallback_draft(point, difficulty, 0)
+        operands = inspect_stem(draft.stem).operands
+        assert operands[0] >= 10
+        assert operands[0] % 10 + operands[1] % 10 < 10
+
+
+def test_no_borrow_point_never_emits_a_borrow_question() -> None:
+    """不退位减法不许出退位题：首操作数保持十几，个位必须够减。"""
+    point = _point("subtract-within-20-no-borrow")
+
+    for difficulty in Difficulty:
+        draft = fallback_draft(point, difficulty, 0)
+        operands = inspect_stem(draft.stem).operands
+        assert operands[0] >= 10
+        assert operands[0] % 10 >= operands[1] % 10
+
+
+def test_every_variant_has_a_positive_answer() -> None:
+    """全部知识点 × 三档 × slot 0..2：答案至少为 1，避免退化题。"""
+    graph = load_knowledge_graph()
+
+    for point in graph.knowledge_points:
+        for difficulty in Difficulty:
+            for slot in range(3):
+                draft = fallback_draft(point, difficulty, slot)
+                assert draft.answer >= 1
+                assert inspect_stem(draft.stem).answer == draft.answer

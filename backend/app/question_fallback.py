@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -34,11 +34,17 @@ _TIER_RANK = {Difficulty.LOW: 0, Difficulty.MEDIUM: 1, Difficulty.HIGH: 2}
 
 @dataclass(frozen=True)
 class _Candidate:
-    """一个通过校验门的降级候选；``magnitude`` 用于同档内按数值大小排序。"""
+    """一个通过校验门的降级候选。
+
+    ``feature`` 是进位/退位特征（``None`` 表示题型判不出、不做约束）；
+    ``signature`` 是每个已知操作数是否 ≥ 10 的元组，用来保持数量级；
+    ``magnitude`` 用于同档内按数值大小排序。
+    """
 
     stem: str
     answer: int
-    feature: str
+    feature: str | None
+    signature: tuple[bool, ...]
     magnitude: int
 
 
@@ -86,18 +92,19 @@ def fallback_draft(point: KnowledgePointNode, difficulty: Difficulty, slot: int)
     """把例题变形成一道不同的、落在目标难度档且过校验门的题。
 
     ``slot`` 是档内出题位：同一档连答时用它换题，避免降级期间反复出同一道。
-    先收集全部合格候选（异于例题且过校验门）；例题带进位/退位特征时，若池中
-    有同特征候选就收窄到这些候选。再按操作数之和升序排——band 只表达数值范围，
-    所以同一 band 内低档取更小的数、高档取更大的数，这是降级路径上唯一诚实的
-    档位梯度。最后用 ``tier_offset + slot`` 在池内取题；池空说明内容配置异常，
-    抛 ``QuestionGenerationError`` 让 503 兜底。
+    先收集全部合格候选（异于例题且过校验门），再按「特征 + 数量级 + 答案≥1」
+    逐级放宽地筛池——内容窄时宁可放宽筛选，也不让学习者没题可答。之后按操作数
+    之和升序排：band 只表达数值范围，同一 band 内低档取更小的数、高档取更大的
+    数，这是降级路径上唯一诚实的档位梯度。最后用 ``tier_offset + slot`` 在池内
+    取题；池空说明内容配置异常，抛 ``QuestionGenerationError`` 让 503 兜底。
     """
     band = point.difficulty_bands[difficulty]
     template = _parse_example(point.example.stem)
     example = _normalise(point.example.stem)
     example_feature = _feature(template)
+    example_signature = _signature(template)
 
-    pool: list[_Candidate] = []
+    candidates: list[_Candidate] = []
     for candidate in _candidates(template):
         if _normalise(candidate.stem) == example:
             continue
@@ -105,18 +112,14 @@ def fallback_draft(point: KnowledgePointNode, difficulty: Difficulty, slot: int)
             validate_question(candidate.stem, candidate.answer, band)
         except QuestionInvalid:
             continue
-        pool.append(candidate)
+        candidates.append(candidate)
 
+    pool = _select_pool(candidates, example_feature, example_signature)
     if not pool:
         raise QuestionGenerationError(
             f"知识点 {point.id} 的例题 {point.example.stem!r} "
             f"在 {difficulty.value} 档变形不出合法题"
         )
-
-    if example_feature != "none":
-        matching = [candidate for candidate in pool if candidate.feature == example_feature]
-        if matching:
-            pool = matching
 
     pool.sort(key=lambda candidate: candidate.magnitude)
 
@@ -124,6 +127,45 @@ def fallback_draft(point: KnowledgePointNode, difficulty: Difficulty, slot: int)
     tier_offset = _TIER_RANK[difficulty] * (len(pool) // 3)
     chosen = pool[(tier_offset + slot) % len(pool)]
     return QuestionDraft(stem=chosen.stem, answer=chosen.answer)
+
+
+def _select_pool(
+    candidates: list[_Candidate],
+    example_feature: str | None,
+    example_signature: tuple[bool, ...],
+) -> list[_Candidate]:
+    """按优先级逐级放宽取第一个非空层级，保证始终有题可答。
+
+    1. 特征一致 + 数量级一致 + 答案 ≥ 1（最严）
+    2. 特征一致 + 数量级一致
+    3. 特征一致
+    4. 只要过校验门且不等于例题（兜底）
+    """
+    ladder: tuple[Callable[[_Candidate], bool], ...] = (
+        lambda candidate: (
+            _feature_matches(candidate, example_feature)
+            and candidate.signature == example_signature
+            and candidate.answer >= 1
+        ),
+        lambda candidate: (
+            _feature_matches(candidate, example_feature)
+            and candidate.signature == example_signature
+        ),
+        lambda candidate: _feature_matches(candidate, example_feature),
+        lambda candidate: True,
+    )
+    for predicate in ladder:
+        pool = [candidate for candidate in candidates if predicate(candidate)]
+        if pool:
+            return pool
+    return []
+
+
+def _feature_matches(candidate: _Candidate, example_feature: str | None) -> bool:
+    """特征一致：进位/退位/不进不退都要匹配；判不出的题型不参与本项过滤。"""
+    if example_feature is None or candidate.feature is None:
+        return True
+    return candidate.feature == example_feature
 
 
 def _candidates(template: _Template) -> Iterator[_Candidate]:
@@ -143,15 +185,17 @@ def _chain_candidates(template: _Chain) -> Iterator[_Candidate]:
             operands[index] += delta
             if operands[index] < _MIN_OPERAND:
                 continue
-            answer = _evaluate_chain(tuple(operands), template.operators)
+            candidate_operands = tuple(operands)
+            answer = _evaluate_chain(candidate_operands, template.operators)
             if answer is None:
                 continue
-            stem = _format_chain(tuple(operands), template.operators)
+            stem = _format_chain(candidate_operands, template.operators)
             yield _Candidate(
                 stem=stem,
                 answer=answer,
-                feature=_chain_feature(tuple(operands), template.operators),
-                magnitude=sum(operands),
+                feature=_chain_feature(candidate_operands, template.operators),
+                signature=tuple(operand >= 10 for operand in candidate_operands),
+                magnitude=sum(candidate_operands),
             )
 
 
@@ -168,6 +212,7 @@ def _unknown_candidates(template: _Unknown) -> Iterator[_Candidate]:
                 stem=stem,
                 answer=answer,
                 feature=_binary_feature("+", known, answer),
+                signature=(known >= 10, total >= 10),
                 magnitude=known + answer,
             )
 
@@ -197,11 +242,12 @@ def _relation_candidates(template: _Relation) -> Iterator[_Candidate]:
                 stem=stem,
                 answer=answer,
                 feature=_binary_feature(template.operator, x, y),
+                signature=(x >= 10, y >= 10),
                 magnitude=x + y,
             )
 
 
-def _feature(template: _Template) -> str:
+def _feature(template: _Template) -> str | None:
     if isinstance(template, _Chain):
         return _chain_feature(template.operands, template.operators)
     if isinstance(template, _Unknown):
@@ -210,9 +256,19 @@ def _feature(template: _Template) -> str:
     return _binary_feature(template.operator, template.x, template.y)
 
 
-def _chain_feature(operands: tuple[int, ...], operators: tuple[str, ...]) -> str:
+def _signature(template: _Template) -> tuple[bool, ...]:
+    """例题每个已知操作数是否 ≥ 10；候选必须得到同一个元组以保持数量级。"""
+    if isinstance(template, _Chain):
+        return tuple(operand >= 10 for operand in template.operands)
+    if isinstance(template, _Unknown):
+        return (template.known >= 10, template.total >= 10)
+    return (template.x >= 10, template.y >= 10)
+
+
+def _chain_feature(operands: tuple[int, ...], operators: tuple[str, ...]) -> str | None:
+    """两项加减判进位/退位；三项链式判不出特征，返回 None 表示不做约束。"""
     if len(operands) != 2:
-        return "none"
+        return None
     return _binary_feature(operators[0], operands[0], operands[1])
 
 
