@@ -39,6 +39,14 @@ def tiered_questions(prefix: str, answer: int) -> list[dict[str, Any]]:
     ]
 
 
+def tiered_bands() -> dict[str, dict[str, object]]:
+    """三档都给一份宽松的数值档：两项运算、操作数与结果不超过 20。"""
+    return {
+        difficulty: {"terms": [2], "max_operand": 20, "max_result": 20}
+        for difficulty in ("low", "medium", "high")
+    }
+
+
 def valid_graph_data() -> dict[str, Any]:
     """一份最小但合法的图谱：a → b → c，每个知识点低/中/高三档都有题。"""
     return {
@@ -52,18 +60,21 @@ def valid_graph_data() -> dict[str, Any]:
                     "explanation": "先把 1 记住，再加 1。",
                 },
                 "questions": tiered_questions("a", answer=1),
+                "difficulty_bands": tiered_bands(),
             },
             {
                 "id": "b",
                 "name": "知识点 B",
                 "example": {"id": "b-ex", "stem": "2 + 1 = ?", "explanation": "从 2 往后数一个。"},
                 "questions": tiered_questions("b", answer=2),
+                "difficulty_bands": tiered_bands(),
             },
             {
                 "id": "c",
                 "name": "知识点 C",
                 "example": {"id": "c-ex", "stem": "3 + 1 = ?", "explanation": "从 3 往后数一个。"},
                 "questions": tiered_questions("c", answer=3),
+                "difficulty_bands": tiered_bands(),
             },
         ],
         "edges": [
@@ -229,6 +240,7 @@ def test_isolated_node_is_selectable_as_an_entry() -> None:
             "name": "孤立知识点",
             "example": {"id": "i-ex", "stem": "0 + 0 = ?", "explanation": "一个数加 0 不变。"},
             "questions": tiered_questions("i", answer=0),
+            "difficulty_bands": tiered_bands(),
         }
     )
     graph = parse_graph(data)
@@ -312,4 +324,22 @@ def test_question_without_difficulty_is_rejected() -> None:
     del data["knowledge_points"][0]["questions"][0]["difficulty"]
 
     with pytest.raises(ContentError, match="difficulty"):
+        parse_graph(data)
+
+
+def test_knowledge_point_without_every_difficulty_band_is_rejected() -> None:
+    """三档数值档必须齐全：校验门按被请求的那一档取 band，缺档就无从校验。"""
+    data = valid_graph_data()
+    del data["knowledge_points"][0]["difficulty_bands"]["high"]
+
+    with pytest.raises(ContentError, match="difficulty_bands"):
+        parse_graph(data)
+
+
+def test_invalid_difficulty_band_is_rejected() -> None:
+    """数值档字段不合法（如操作数上限为 0）时加载即拒绝。"""
+    data = valid_graph_data()
+    data["knowledge_points"][0]["difficulty_bands"]["low"]["max_operand"] = 0
+
+    with pytest.raises(ContentError, match="difficulty_bands"):
         parse_graph(data)

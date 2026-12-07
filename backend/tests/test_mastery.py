@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from conftest import Learner
+from fake_questions import ReferenceVariantProvider
 from fastapi.testclient import TestClient
 
 from app.config import load_config
@@ -26,34 +27,36 @@ def mastery_by_point(client: TestClient, headers: dict[str, str]) -> dict[str, f
     return {entry["knowledge_point"]["id"]: entry["mastery"] for entry in payload["mastery"]}
 
 
-def test_progress_shows_mastery_after_answer(client: TestClient) -> None:
+def test_progress_shows_mastery_after_answer(learner: Learner) -> None:
     """答对一题还不足以估计水平：掌握度仍是中性先验，没练过的知识点没有估计。"""
-    client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": "7"})
+    learner.answer_correctly(LEARNER_A_HEADERS)
 
-    mastery = mastery_by_point(client, LEARNER_A_HEADERS)
+    mastery = learner.mastery(LEARNER_A_HEADERS)
 
-    graph = client.get("/api/knowledge-graph").json()
-    point_ids = [point["id"] for point in graph["knowledge_points"]]
+    entries = learner.progress(LEARNER_A_HEADERS)["mastery"]
+    point_ids = [entry["knowledge_point"]["id"] for entry in entries]
     assert list(mastery) == point_ids  # 展示顺序与知识图谱一致
     assert mastery["add-within-10"] == 0.5  # 窗口没练满，按中性先验估计
     assert mastery["subtract-within-10"] is None
     assert len(mastery) == len(point_ids)
 
 
-def test_mastery_shows_real_accuracy_once_the_window_is_full(client: TestClient) -> None:
+def test_mastery_shows_real_accuracy_once_the_window_is_full(learner: Learner) -> None:
     """练满滑动窗口（N=3）后，掌握度就是这三题的正确率，不再是先验。"""
-    for answer in ["7", "7", "8"]:  # 对、对、错
-        client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": answer})
+    learner.answer_correctly(LEARNER_A_HEADERS)
+    learner.answer_correctly(LEARNER_A_HEADERS)
+    learner.answer_wrongly(LEARNER_A_HEADERS)
 
-    assert mastery_by_point(client, LEARNER_A_HEADERS)["add-within-10"] == pytest.approx(2 / 3)
+    assert learner.mastery(LEARNER_A_HEADERS)["add-within-10"] == pytest.approx(2 / 3)
 
 
-def test_mastery_reflects_wrong_answers(client: TestClient) -> None:
+def test_mastery_reflects_wrong_answers(learner: Learner) -> None:
     """窗口含错题：练满三题后一错两对，掌握度是三分之二，而不是全对。"""
-    for answer in ["7", "8", "7"]:
-        client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": answer})
+    learner.answer_correctly(LEARNER_A_HEADERS)
+    learner.answer_wrongly(LEARNER_A_HEADERS)
+    learner.answer_correctly(LEARNER_A_HEADERS)
 
-    mastery = mastery_by_point(client, LEARNER_A_HEADERS)
+    mastery = learner.mastery(LEARNER_A_HEADERS)
 
     assert mastery["add-within-10"] == pytest.approx(2 / 3)
 
@@ -72,7 +75,7 @@ def test_mastery_is_isolated_per_learner(learner: Learner) -> None:
 
 
 def test_window_size_comes_from_config_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: ReferenceVariantProvider
 ) -> None:
     """改配置不改代码：窗口 N 配成 1 时只看最近一题，答对一题就满分、答错一题就零分。"""
     config = tmp_path / "config.json"
@@ -93,13 +96,14 @@ def test_window_size_comes_from_config_file(
     try:
         db = tmp_path / "learning.sqlite3"
         monkeypatch.setenv("ADAPTIVE_MATH_DB", str(db))
-        with TestClient(create_app()) as client:
+        with TestClient(create_app(provider=provider)) as client:
+            tuned = Learner(client, provider)
             # 答错一题：窗口只装这一题，立即 0 分（窗口 N=3 时练不满，还不会有估计）。
-            client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": "8"})
+            tuned.answer_wrongly(LEARNER_A_HEADERS)
             assert mastery_by_point(client, LEARNER_A_HEADERS)["add-within-10"] == 0.0
 
             # 再答对一题：旧错题被挤出窗口，回到满分。
-            client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": "7"})
+            tuned.answer_correctly(LEARNER_A_HEADERS)
             mastery = mastery_by_point(client, LEARNER_A_HEADERS)
     finally:
         load_config.cache_clear()
@@ -122,17 +126,17 @@ def test_mastery_only_counts_the_recent_window(learner: Learner) -> None:
 
 
 def test_mastery_is_persisted_and_seen_after_reopen(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer_key: dict[str, int]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: ReferenceVariantProvider
 ) -> None:
     """掌握度落 SQLite：关掉再打开，凭同一个匿名 ID 仍能看到。"""
     db = tmp_path / "learning.sqlite3"
     monkeypatch.setenv("ADAPTIVE_MATH_DB", str(db))
 
-    with TestClient(create_app()) as first_session:
-        first_session_learner = Learner(first_session, answer_key)
+    with TestClient(create_app(provider=provider)) as first_session:
+        first_session_learner = Learner(first_session, provider)
         for _ in range(3):
             first_session_learner.answer_correctly(LEARNER_A_HEADERS)
 
-    with TestClient(create_app()) as reopened:
-        returned = Learner(reopened, answer_key)
+    with TestClient(create_app(provider=provider)) as reopened:
+        returned = Learner(reopened, provider)
         assert returned.mastery(LEARNER_A_HEADERS)["add-within-10"] == 1.0

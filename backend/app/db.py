@@ -48,6 +48,20 @@ def ensure_schema() -> None:
             "CREATE INDEX IF NOT EXISTS idx_answer_records_learner "
             "ON answer_records (learner_id, id)"
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS generated_questions (
+                question_id TEXT PRIMARY KEY,
+                knowledge_point_id TEXT NOT NULL,
+                difficulty TEXT NOT NULL,
+                slot INTEGER NOT NULL,
+                stem TEXT NOT NULL,
+                answer INTEGER NOT NULL,
+                source TEXT NOT NULL,
+                UNIQUE (knowledge_point_id, difficulty, slot)
+            )
+            """
+        )
 
 
 def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:

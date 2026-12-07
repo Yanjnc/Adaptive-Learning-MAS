@@ -1,14 +1,21 @@
-import json
-from collections.abc import Iterator, Mapping
+"""HTTP 测试夹具：注入假出题 provider，按假 provider 的响应作答。
+
+``Learner`` 不再读硬编码题库：它先经端点取题，再用假 provider 记下的
+「题面 → 答案」作答。答案因此只来自 provider 缝隙上的响应，练习流换成
+LLM 生成的变式题后，测试仍只经 HTTP 观察行为。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from fake_questions import ReferenceVariantProvider
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-
-CONTENT_PATH = Path(__file__).resolve().parents[1] / "app" / "data" / "knowledge_graph.json"
 
 
 @pytest.fixture
@@ -20,36 +27,27 @@ def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def client(db_path: Path) -> Iterator[TestClient]:
-    with TestClient(create_app()) as test_client:
-        yield test_client
+def provider() -> ReferenceVariantProvider:
+    """假出题 provider：返回参考题的合法变式，并记下题面答案。"""
+    return ReferenceVariantProvider()
 
 
 @pytest.fixture
-def answer_key() -> dict[str, int]:
-    """题库答案册：题目 ID → 正确答案。
-
-    答案不下发给前端，测试里的「会做题的学习者」直接读内容文件查答案，
-    不在测试里再抄一份题库。
-    """
-    content = json.loads(CONTENT_PATH.read_text(encoding="utf-8"))
-    return {
-        question["id"]: question["answer"]
-        for point in content["knowledge_points"]
-        for question in point["questions"]
-    }
+def client(db_path: Path, provider: ReferenceVariantProvider) -> Iterator[TestClient]:
+    with TestClient(create_app(provider=provider)) as test_client:
+        yield test_client
 
 
 class Learner:
-    """在 HTTP 缝隙上扮演学习者：按题库答案册作答，只经端点观察循环行为。
+    """在 HTTP 缝隙上扮演学习者：按假 provider 的题面答案作答。
 
-    答案册是唯一知道正确答案的地方，所以「答对/答错」都靠它换算，测试不必
-    抄题库、也不必碰后端内部函数。
+    题面来自端点、答案来自假 provider 的响应，所以「答对/答错」都靠它换算，
+    测试不必抄题库、也不必碰后端内部函数。
     """
 
-    def __init__(self, client: TestClient, answer_key: Mapping[str, int]) -> None:
+    def __init__(self, client: TestClient, provider: ReferenceVariantProvider) -> None:
         self._client = client
-        self._answer_key = answer_key
+        self._provider = provider
 
     def question(self, headers: dict[str, str]) -> dict[str, Any]:
         """当前该答的题（含知识点与难度档，不含答案）。"""
@@ -63,12 +61,12 @@ class Learner:
     def answer_correctly(self, headers: dict[str, str]) -> dict[str, Any]:
         """把当前这道题答对。"""
         question = self.question(headers)
-        return self.submit(headers, str(self._answer_key[question["id"]]))
+        return self.submit(headers, str(self._provider.answer_for(question["stem"])))
 
     def answer_wrongly(self, headers: dict[str, str]) -> dict[str, Any]:
         """把当前这道题答错（正确答案加一，必然不等于答案）。"""
         question = self.question(headers)
-        return self.submit(headers, str(self._answer_key[question["id"]] + 1))
+        return self.submit(headers, str(self._provider.answer_for(question["stem"]) + 1))
 
     def progress(self, headers: dict[str, str]) -> dict[str, Any]:
         return self._get("/api/progress", headers)
@@ -95,5 +93,5 @@ class Learner:
 
 
 @pytest.fixture
-def learner(client: TestClient, answer_key: dict[str, int]) -> Learner:
-    return Learner(client, answer_key)
+def learner(client: TestClient, provider: ReferenceVariantProvider) -> Learner:
+    return Learner(client, provider)

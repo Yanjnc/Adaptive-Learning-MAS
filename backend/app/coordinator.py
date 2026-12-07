@@ -3,7 +3,7 @@
 学习循环不另存一份会话状态：每次请求都由学情分析从答题记录重新诊断，再交
 路径规划选点。于是中断后凭匿名 ID 回来自然接上，掌握度与难度档也不会和答题
 记录对不上。各智能体是独立模块（学情分析 mastery、路径规划 graph.select_knowledge_point、
-难度档 difficulty），协调者只负责阶段流转（ADR-0001）。
+难度档 difficulty、出题 question_generation），协调者只负责阶段流转（ADR-0001）。
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from app.config import load_config
 from app.difficulty import practice_slot
+from app.generated import GeneratedQuestion, generated_question_id, get_generated, save_generated
 from app.graph import (
     KnowledgeGraph,
     KnowledgePointNode,
@@ -19,7 +20,9 @@ from app.graph import (
     select_knowledge_point,
 )
 from app.mastery import MasteryProfile, analyse
-from app.models import KnowledgePoint, Question
+from app.models import Difficulty, KnowledgePoint, Question
+from app.providers import LLMProvider
+from app.question_generation import QuestionGenerator
 from app.records import records_for_learner, save_answer
 
 
@@ -54,8 +57,9 @@ class _Location:
 class Coordinator:
     """协调者（agent）：调度学情分析与路径规划，维护学习循环。"""
 
-    def __init__(self, graph: KnowledgeGraph) -> None:
+    def __init__(self, graph: KnowledgeGraph, provider: LLMProvider) -> None:
         self._graph = graph
+        self._provider = provider
         self._points = {point.id: point for point in graph.knowledge_points}
 
     def current_point(self, learner_id: str) -> KnowledgePointNode:
@@ -63,10 +67,49 @@ class Coordinator:
         return self._locate(learner_id).point
 
     def current_question(self, learner_id: str) -> Question:
-        """诊断→规划→练习（出题）：当前知识点在它当前难度档上的下一道练习题。"""
+        """诊断→规划→练习（出题）：当前知识点在它当前难度档上的下一道变式题。
+
+        生成题按出题位缓存：先查缓存，没有再调出题智能体生成、过校验门、落库。
+        协调者本身不存会话状态，缓存的是内容而非学习者进度，所以同一出题位
+        任何学习者拿到的都是同一道题，而掌握度与档位仍由答题记录推演。
+        """
         located = self._locate(learner_id)
-        slot = practice_slot(located.profile.answers_for(located.point.id), load_config())
-        return located.point.question_at(slot.difficulty, slot.served)
+        config = load_config()
+        slot = practice_slot(located.profile.answers_for(located.point.id), config)
+        generated = get_generated(located.point.id, slot.difficulty, slot.served)
+        if generated is None:
+            generated = self._generate_and_store(
+                located.point, slot.difficulty, slot.served, config.question_generation_attempts
+            )
+        return Question(
+            id=generated.id,
+            knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),
+            stem=generated.stem,
+            answer=generated.answer,
+            difficulty=generated.difficulty,
+        )
+
+    def _generate_and_store(
+        self,
+        point: KnowledgePointNode,
+        difficulty: Difficulty,
+        slot: int,
+        max_attempts: int,
+    ) -> GeneratedQuestion:
+        """生成一道通过校验的变式题并落库；重试耗尽时抛 QuestionGenerationError。"""
+        generator = QuestionGenerator(self._provider, max_attempts=max_attempts)
+        draft = generator.generate(point, difficulty)
+        return save_generated(
+            GeneratedQuestion(
+                id=generated_question_id(point.id, difficulty, slot),
+                knowledge_point_id=point.id,
+                difficulty=difficulty,
+                slot=slot,
+                stem=draft.stem,
+                answer=draft.answer,
+                source="llm",
+            )
+        )
 
     def submit_answer(self, learner_id: str, answer: str) -> bool:
         """练习：程序判定对错，答题记录（含难度档）落库；只反馈对错，不公布答案。

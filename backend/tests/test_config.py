@@ -180,3 +180,45 @@ def test_rejects_difficulty_streak_threshold_below_one(
 
     with pytest.raises(ConfigError):
         load_config()
+
+
+def test_question_generation_attempts_defaults_to_three(
+    write_config: Callable[[dict[str, int | float]], Path],
+) -> None:
+    """老配置不写尝试次数时默认 3 次：升级配置不必改旧文件。"""
+    write_config({"mastery_window_size": 3, **PATH_PLANNING, **DIFFICULTY})
+
+    assert load_config().question_generation_attempts == 3
+
+
+def test_loads_question_generation_attempts_from_config_file(
+    write_config: Callable[[dict[str, int | float]], Path],
+) -> None:
+    """出题尝试次数来自配置文件：写 5 就用 5。"""
+    write_config(
+        {
+            "mastery_window_size": 3,
+            **PATH_PLANNING,
+            **DIFFICULTY,
+            "question_generation_attempts": 5,
+        }
+    )
+
+    assert load_config().question_generation_attempts == 5
+
+
+def test_rejects_question_generation_attempts_below_one(
+    write_config: Callable[[dict[str, int | float]], Path],
+) -> None:
+    """尝试次数至少为 1：配成 0 时一次都不试，出题永远失败。"""
+    write_config(
+        {
+            "mastery_window_size": 3,
+            **PATH_PLANNING,
+            **DIFFICULTY,
+            "question_generation_attempts": 0,
+        }
+    )
+
+    with pytest.raises(ConfigError):
+        load_config()
