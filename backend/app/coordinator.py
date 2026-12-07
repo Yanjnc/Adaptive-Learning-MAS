@@ -25,6 +25,16 @@ from app.providers import LLMProvider
 from app.question_fallback import fallback_draft
 from app.question_generation import QuestionGenerationError, QuestionGenerator
 from app.records import records_for_learner, save_answer
+from app.tutor import Tutor, TutorError, fallback_hint
+from app.tutor_messages import TutorMessage, messages_for, save_message
+
+
+@dataclass(frozen=True)
+class TutorExchange:
+    """一次答疑的对外结果：给学习者的回复，以及它是不是兜底提示。"""
+
+    reply: str
+    degraded: bool
 
 
 @dataclass(frozen=True)
@@ -132,6 +142,58 @@ class Coordinator:
         correct = question.is_correct(answer)
         save_answer(learner_id, question, answer, correct)
         return correct
+
+    def ask_tutor(self, learner_id: str, message: str | None) -> TutorExchange:
+        """答疑：让 Tutor 就当前题给出引导性回复，并把对话按题落库。
+
+        ``message`` 为空是「答错后自动进入答疑」的触发：此时若最后一条已存
+        消息就是 Tutor 的回复，直接返回它、不再调 provider——界面刷新不会
+        重复追加自动提示。Tutor 调不通或回复泄题时换成确定性兜底提示，
+        仍照常落库，练习循环不受影响。
+        """
+        question = self.current_question(learner_id)
+        point = self._points[question.knowledge_point.id]
+        history = messages_for(learner_id, question.id)
+        text = (message or "").strip()
+
+        if not text and history and history[-1].role == "tutor":
+            last = history[-1]
+            return TutorExchange(reply=last.text, degraded=last.degraded)
+
+        if text:
+            save_message(
+                TutorMessage(
+                    learner_id=learner_id,
+                    question_id=question.id,
+                    knowledge_point_id=point.id,
+                    role="learner",
+                    text=text,
+                )
+            )
+
+        try:
+            reply = Tutor(self._provider).reply(point, question, history, text)
+        except TutorError:
+            reply_text, degraded = fallback_hint(point.example.stem, question.stem), True
+        else:
+            reply_text, degraded = reply.text, reply.degraded
+
+        stored = save_message(
+            TutorMessage(
+                learner_id=learner_id,
+                question_id=question.id,
+                knowledge_point_id=point.id,
+                role="tutor",
+                text=reply_text,
+                degraded=degraded,
+            )
+        )
+        return TutorExchange(reply=stored.text, degraded=stored.degraded)
+
+    def tutor_history(self, learner_id: str) -> list[TutorMessage]:
+        """答疑：当前题上这名学习者的对话历史，按时间顺序。"""
+        question = self.current_question(learner_id)
+        return messages_for(learner_id, question.id)
 
     def progress(self, learner_id: str) -> LearningProgress:
         """诊断→规划，汇报学习者当前在图谱上的位置与各知识点掌握度。"""

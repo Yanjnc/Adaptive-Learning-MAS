@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from app.coordinator import LearningProgress
+from app.coordinator import LearningProgress, TutorExchange
 from app.models import AnswerRecord, Difficulty, Question
+from app.tutor_messages import TutorMessage
 
 
 class KnowledgePointOut(BaseModel):
@@ -112,6 +113,41 @@ class FeedbackOut(BaseModel):
     """对错反馈。答错不公布答案：引导交给后续工单的 Tutor。"""
 
     correct: bool
+
+
+class TutorAskIn(BaseModel):
+    """学习者这次想说的话；空字符串表示「我答错了，请自动引导我」。"""
+
+    message: str = ""
+
+
+class TutorReplyOut(BaseModel):
+    """Tutor 的回复；``degraded`` 表示这是兜底提示而非模型原话。"""
+
+    reply: str
+    degraded: bool
+
+    @classmethod
+    def from_exchange(cls, exchange: TutorExchange) -> TutorReplyOut:
+        return cls(reply=exchange.reply, degraded=exchange.degraded)
+
+
+class TutorMessageOut(BaseModel):
+    """对话历史里的一条消息：角色、正文、是否降级、时间。"""
+
+    role: str
+    text: str
+    degraded: bool
+    created_at: str
+
+    @classmethod
+    def from_message(cls, message: TutorMessage) -> TutorMessageOut:
+        return cls(
+            role=message.role,
+            text=message.text,
+            degraded=message.degraded,
+            created_at=message.created_at,
+        )
 
 
 class AnswerRecordOut(BaseModel):
