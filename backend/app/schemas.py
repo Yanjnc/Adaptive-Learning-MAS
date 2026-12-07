@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from app.models import AnswerRecord, Question
+from app.coordinator import LearningProgress
+from app.models import AnswerRecord, Difficulty, Question
 
 
 class KnowledgePointOut(BaseModel):
@@ -51,23 +52,44 @@ class MasteryOut(BaseModel):
 
 
 class ProgressOut(BaseModel):
-    """学习者在图谱上的当前位置与各知识点掌握度，用于断点续练与进度视图。"""
+    """学习循环的当前状态：在练的知识点、已掌握数量与各知识点掌握度，用于断点续练与进度视图。"""
 
     knowledge_point: KnowledgePointOut
-    position: int
+    mastered_points: int
     total_points: int
-    answered_at_current: int
-    questions_per_point: int
     completed: bool
     mastery: list[MasteryOut]
 
+    @classmethod
+    def from_progress(cls, progress: LearningProgress) -> ProgressOut:
+        return cls(
+            knowledge_point=KnowledgePointOut(
+                id=progress.knowledge_point.id,
+                name=progress.knowledge_point.name,
+            ),
+            mastered_points=progress.mastered_points,
+            total_points=progress.total_points,
+            completed=progress.completed,
+            mastery=[
+                MasteryOut(
+                    knowledge_point=KnowledgePointOut(
+                        id=entry.knowledge_point.id,
+                        name=entry.knowledge_point.name,
+                    ),
+                    mastery=entry.mastery,
+                )
+                for entry in progress.mastery
+            ],
+        )
+
 
 class QuestionOut(BaseModel):
-    """下发给学习者的题目：不含答案。"""
+    """下发给学习者的题目：不含答案，但带上难度档，方便界面标注与测试断言。"""
 
     id: str
     knowledge_point: KnowledgePointOut
     stem: str
+    difficulty: Difficulty
 
     @classmethod
     def from_question(cls, question: Question) -> QuestionOut:
@@ -78,6 +100,7 @@ class QuestionOut(BaseModel):
                 name=question.knowledge_point.name,
             ),
             stem=question.stem,
+            difficulty=question.difficulty,
         )
 
 
@@ -92,11 +115,12 @@ class FeedbackOut(BaseModel):
 
 
 class AnswerRecordOut(BaseModel):
-    """下发给学习者的答题记录：含题目快照与作答时间，不含内部 ID。"""
+    """下发给学习者的答题记录：含题目快照、难度档与作答时间，不含内部 ID。"""
 
     question_id: str
     question_stem: str
     knowledge_point: KnowledgePointOut
+    difficulty: Difficulty
     answer: str
     correct: bool
     answered_at: str
@@ -110,6 +134,7 @@ class AnswerRecordOut(BaseModel):
                 id=record.knowledge_point.id,
                 name=record.knowledge_point.name,
             ),
+            difficulty=record.difficulty,
             answer=record.answer,
             correct=record.correct,
             answered_at=record.answered_at,

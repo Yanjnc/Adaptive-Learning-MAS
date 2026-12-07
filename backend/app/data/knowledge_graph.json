@@ -9,8 +9,9 @@
         "explanation": "先记住 2，再往后数 3 个数：3、4、5，所以 2 + 3 = 5。"
       },
       "questions": [
-        { "id": "add-within-10-1", "stem": "3 + 4 = ?", "answer": 7 },
-        { "id": "add-within-10-2", "stem": "5 + 2 = ?", "answer": 7 }
+        { "id": "add-within-10-low", "stem": "5 + 2 = ?", "answer": 7, "difficulty": "low" },
+        { "id": "add-within-10-medium", "stem": "3 + 4 = ?", "answer": 7, "difficulty": "medium" },
+        { "id": "add-within-10-high", "stem": "6 + 4 = ?", "answer": 10, "difficulty": "high" }
       ]
     },
     {
@@ -22,8 +23,19 @@
         "explanation": "从 6 往回数 2 个数：5、4，所以 6 - 2 = 4。"
       },
       "questions": [
-        { "id": "subtract-within-10-1", "stem": "7 - 3 = ?", "answer": 4 },
-        { "id": "subtract-within-10-2", "stem": "9 - 5 = ?", "answer": 4 }
+        { "id": "subtract-within-10-low", "stem": "7 - 3 = ?", "answer": 4, "difficulty": "low" },
+        {
+          "id": "subtract-within-10-medium",
+          "stem": "9 - 5 = ?",
+          "answer": 4,
+          "difficulty": "medium"
+        },
+        {
+          "id": "subtract-within-10-high",
+          "stem": "10 - 4 = ?",
+          "answer": 6,
+          "difficulty": "high"
+        }
       ]
     },
     {
@@ -35,8 +47,9 @@
         "explanation": "把 4 分成 1 和 3，9 加 1 凑成 10，10 再加 3 等于 13。"
       },
       "questions": [
-        { "id": "make-ten-1", "stem": "9 + 5 = ?", "answer": 14 },
-        { "id": "make-ten-2", "stem": "8 + 6 = ?", "answer": 14 }
+        { "id": "make-ten-low", "stem": "9 + 5 = ?", "answer": 14, "difficulty": "low" },
+        { "id": "make-ten-medium", "stem": "8 + 6 = ?", "answer": 14, "difficulty": "medium" },
+        { "id": "make-ten-high", "stem": "7 + 5 = ?", "answer": 12, "difficulty": "high" }
       ]
     },
     {
@@ -48,8 +61,24 @@
         "explanation": "个位 1 加 6 得 7，十位还是 1，所以是 17。"
       },
       "questions": [
-        { "id": "add-within-20-no-carry-1", "stem": "12 + 3 = ?", "answer": 15 },
-        { "id": "add-within-20-no-carry-2", "stem": "14 + 5 = ?", "answer": 19 }
+        {
+          "id": "add-within-20-no-carry-low",
+          "stem": "12 + 3 = ?",
+          "answer": 15,
+          "difficulty": "low"
+        },
+        {
+          "id": "add-within-20-no-carry-medium",
+          "stem": "14 + 5 = ?",
+          "answer": 19,
+          "difficulty": "medium"
+        },
+        {
+          "id": "add-within-20-no-carry-high",
+          "stem": "13 + 6 = ?",
+          "answer": 19,
+          "difficulty": "high"
+        }
       ]
     },
     {
@@ -61,8 +90,19 @@
         "explanation": "把 5 分成 3 和 2，7 加 3 凑成 10，再加 2 等于 12。"
       },
       "questions": [
-        { "id": "add-within-20-carry-1", "stem": "8 + 7 = ?", "answer": 15 },
-        { "id": "add-within-20-carry-2", "stem": "9 + 6 = ?", "answer": 15 }
+        { "id": "add-within-20-carry-low", "stem": "9 + 2 = ?", "answer": 11, "difficulty": "low" },
+        {
+          "id": "add-within-20-carry-medium",
+          "stem": "8 + 7 = ?",
+          "answer": 15,
+          "difficulty": "medium"
+        },
+        {
+          "id": "add-within-20-carry-high",
+          "stem": "9 + 8 = ?",
+          "answer": 17,
+          "difficulty": "high"
+        }
       ]
     },
     {
@@ -74,8 +114,24 @@
         "explanation": "个位 6 减 3 得 3，十位还是 1，所以是 13。"
       },
       "questions": [
-        { "id": "subtract-within-20-no-borrow-1", "stem": "17 - 4 = ?", "answer": 13 },
-        { "id": "subtract-within-20-no-borrow-2", "stem": "18 - 6 = ?", "answer": 12 }
+        {
+          "id": "subtract-within-20-no-borrow-low",
+          "stem": "17 - 4 = ?",
+          "answer": 13,
+          "difficulty": "low"
+        },
+        {
+          "id": "subtract-within-20-no-borrow-medium",
+          "stem": "18 - 6 = ?",
+          "answer": 12,
+          "difficulty": "medium"
+        },
+        {
+          "id": "subtract-within-20-no-borrow-high",
+          "stem": "19 - 8 = ?",
+          "answer": 11,
+          "difficulty": "high"
+        }
       ]
     },
     {
@@ -87,8 +143,24 @@
         "explanation": "个位 2 不够减 5，从十位借 1 当 10：10 - 5 = 5，再加剩下的 2，等于 7。"
       },
       "questions": [
-        { "id": "subtract-within-20-borrow-1", "stem": "15 - 8 = ?", "answer": 7 },
-        { "id": "subtract-within-20-borrow-2", "stem": "13 - 6 = ?", "answer": 7 }
+        {
+          "id": "subtract-within-20-borrow-low",
+          "stem": "15 - 8 = ?",
+          "answer": 7,
+          "difficulty": "low"
+        },
+        {
+          "id": "subtract-within-20-borrow-medium",
+          "stem": "13 - 6 = ?",
+          "answer": 7,
+          "difficulty": "medium"
+        },
+        {
+          "id": "subtract-within-20-borrow-high",
+          "stem": "12 - 9 = ?",
+          "answer": 3,
+          "difficulty": "high"
+        }
       ]
     },
     {
@@ -100,8 +172,24 @@
         "explanation": "加法和减法是一家人：4 + 5 = 9，那么 9 - 4 就回到 5。"
       },
       "questions": [
-        { "id": "add-subtract-relation-1", "stem": "9 + 6 = 15，15 - 9 = ?", "answer": 6 },
-        { "id": "add-subtract-relation-2", "stem": "8 + 7 = 15，15 - 7 = ?", "answer": 8 }
+        {
+          "id": "add-subtract-relation-low",
+          "stem": "9 + 6 = 15，15 - 9 = ?",
+          "answer": 6,
+          "difficulty": "low"
+        },
+        {
+          "id": "add-subtract-relation-medium",
+          "stem": "8 + 7 = 15，15 - 7 = ?",
+          "answer": 8,
+          "difficulty": "medium"
+        },
+        {
+          "id": "add-subtract-relation-high",
+          "stem": "14 - 6 = 8，8 + 6 = ?",
+          "answer": 14,
+          "difficulty": "high"
+        }
       ]
     },
     {
@@ -113,8 +201,24 @@
         "explanation": "想 10 - 6 = 4，所以空格里填 4。"
       },
       "questions": [
-        { "id": "solve-unknown-addend-1", "stem": "7 + ? = 12", "answer": 5 },
-        { "id": "solve-unknown-addend-2", "stem": "? + 8 = 13", "answer": 5 }
+        {
+          "id": "solve-unknown-addend-low",
+          "stem": "7 + ? = 12",
+          "answer": 5,
+          "difficulty": "low"
+        },
+        {
+          "id": "solve-unknown-addend-medium",
+          "stem": "? + 8 = 13",
+          "answer": 5,
+          "difficulty": "medium"
+        },
+        {
+          "id": "solve-unknown-addend-high",
+          "stem": "? + 9 = 17",
+          "answer": 8,
+          "difficulty": "high"
+        }
       ]
     },
     {
@@ -126,8 +230,24 @@
         "explanation": "先算 7 + 6 = 13，再算 13 - 5 = 8，按从左到右的顺序一步一步来。"
       },
       "questions": [
-        { "id": "mixed-within-20-1", "stem": "8 + 5 - 6 = ?", "answer": 7 },
-        { "id": "mixed-within-20-2", "stem": "17 - 9 + 4 = ?", "answer": 12 }
+        {
+          "id": "mixed-within-20-low",
+          "stem": "8 + 5 - 6 = ?",
+          "answer": 7,
+          "difficulty": "low"
+        },
+        {
+          "id": "mixed-within-20-medium",
+          "stem": "17 - 9 + 4 = ?",
+          "answer": 12,
+          "difficulty": "medium"
+        },
+        {
+          "id": "mixed-within-20-high",
+          "stem": "15 - 8 + 6 = ?",
+          "answer": 13,
+          "difficulty": "high"
+        }
       ]
     }
   ],
