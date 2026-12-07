@@ -1,0 +1,1266 @@
+<!doctype html>
+<!--
+  原型：MVP 学习者端界面。
+  回答的问题：「MVP 最终的前端长什么样？把诊断→规划→练习→答疑走一遍顺不顺？」
+  一次性代码：没有后端、没有持久化，全部数据在内存里，刷新即重置。
+  看完就扔，不要合进 main。打开方式：双击本文件，或在 frontend/ 下 npm run prototype。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>小步数学 · MVP 前端原型</title>
+<style>
+  :root {
+    --bg: #f5f8fd;
+    --card: #ffffff;
+    --ink: #1e2a44;
+    --muted: #78849b;
+    --line: #e7ecf6;
+    --brand: #3b6ef6;
+    --brand-deep: #2f5cd8;
+    --brand-soft: #eef3ff;
+    --ok: #1f9d63;
+    --ok-soft: #e9f8f0;
+    --warn: #c47b16;
+    --warn-soft: #fff5e6;
+    --radius: 18px;
+    --shadow: 0 12px 34px rgba(30, 42, 68, 0.07);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { margin: 0; }
+
+  body {
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    color: var(--ink);
+    background:
+      radial-gradient(900px 420px at 10% -12%, #e7efff 0%, rgba(231, 239, 255, 0) 62%),
+      radial-gradient(820px 400px at 92% -6%, #fdf0e6 0%, rgba(253, 240, 230, 0) 58%),
+      var(--bg);
+    -webkit-font-smoothing: antialiased;
+    padding-bottom: 104px;
+  }
+
+  button { font-family: inherit; }
+
+  /* ---------- 顶栏 ---------- */
+  .appbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    height: 68px;
+    padding: 0 24px;
+    background: rgba(255, 255, 255, 0.82);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+
+  .logo {
+    width: 36px; height: 36px;
+    border-radius: 12px;
+    background: linear-gradient(140deg, #4f7dff, #2f5cd8);
+    color: #fff;
+    display: grid; place-items: center;
+    font-size: 18px; font-weight: 700;
+    box-shadow: 0 6px 14px rgba(59, 110, 246, 0.32);
+  }
+
+  .brand-name { font-size: 15px; font-weight: 700; letter-spacing: 0.02em; }
+  .brand-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .proto-flag {
+    margin-left: 6px;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    font-weight: 700;
+    color: #b06a00;
+    background: #fff4e0;
+    border: 1px solid #f3d7a4;
+    border-radius: 999px;
+    padding: 3px 8px;
+  }
+
+  .tabs {
+    margin: 0 auto;
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    background: #eef2fa;
+    border-radius: 999px;
+  }
+
+  .tab {
+    border: 0;
+    background: transparent;
+    color: #5c6a85;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 18px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.18s, color 0.18s, box-shadow 0.18s;
+  }
+
+  .tab.active { background: #fff; color: var(--ink); box-shadow: 0 2px 8px rgba(30, 42, 68, 0.09); }
+
+  .appbar-right { display: flex; align-items: center; gap: 14px; }
+
+  .today { font-size: 12px; color: var(--muted); }
+  .today b { color: var(--ink); font-size: 13px; }
+
+  .avatar {
+    width: 32px; height: 32px; border-radius: 50%;
+    background: #eaf0ff; color: var(--brand-deep);
+    display: grid; place-items: center;
+    font-size: 12px; font-weight: 700;
+    border: 1px solid #dbe5ff;
+  }
+
+  /* ---------- 布局 ---------- */
+  .shell { max-width: 1240px; margin: 0 auto; padding: 22px 20px 8px; }
+
+  .practice-layout {
+    display: grid;
+    grid-template-columns: 236px minmax(0, 1fr) 326px;
+    gap: 18px;
+    align-items: start;
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid rgba(231, 236, 246, 0.9);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+
+  .muted { color: var(--muted); }
+  .eyebrow {
+    font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase;
+    color: #9aa6bc; font-weight: 700;
+  }
+
+  /* ---------- 学习路径 ---------- */
+  .path-rail { padding: 16px 12px 12px; }
+
+  .rail-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding: 0 8px 10px;
+    font-size: 13px; font-weight: 700;
+  }
+  .rail-head span { font-size: 10.5px; font-weight: 500; color: var(--muted); }
+
+  .path-item {
+    display: flex; gap: 9px; align-items: flex-start;
+    padding: 8px 8px 9px;
+    border-radius: 12px;
+    margin-bottom: 2px;
+  }
+
+  .path-item.current { background: var(--brand-soft); }
+  .path-item.locked { opacity: 0.55; }
+
+  .path-index {
+    flex: 0 0 auto;
+    width: 21px; height: 21px;
+    border-radius: 50%;
+    background: #eef2fa;
+    color: #7e8aa2;
+    font-size: 10.5px; font-weight: 700;
+    display: grid; place-items: center;
+    margin-top: 1px;
+  }
+
+  .path-item.mastered .path-index { background: #e3f6ec; color: var(--ok); }
+  .path-item.current .path-index { background: var(--brand); color: #fff; }
+
+  .path-body { min-width: 0; flex: 1; }
+  .path-name { font-size: 13px; font-weight: 600; line-height: 1.35; }
+  .path-item.current .path-name { color: var(--brand-deep); }
+  .path-meta { font-size: 10.5px; color: var(--muted); margin-top: 3px; }
+
+  .mini-bar { height: 3px; border-radius: 2px; background: #edf1f9; margin-top: 6px; overflow: hidden; }
+  .mini-bar i { display: block; height: 100%; border-radius: 2px; background: var(--brand); }
+  .path-item.mastered .mini-bar i { background: var(--ok); }
+
+  .rail-foot {
+    margin-top: 10px; padding: 10px 8px 4px;
+    border-top: 1px dashed var(--line);
+    font-size: 10.5px; color: var(--muted); line-height: 1.5;
+  }
+
+  /* ---------- 练习卡 ---------- */
+  .practice-card { padding: 20px 26px 18px; }
+
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+  .kp-chip { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: #34435f; }
+
+  .kp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 3px #e5edff; }
+
+  .pill { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
+  .pill.low { background: var(--ok-soft); color: var(--ok); }
+  .pill.mid { background: var(--brand-soft); color: var(--brand-deep); }
+  .pill.high { background: var(--warn-soft); color: var(--warn); }
+
+  .ghost {
+    border: 1px solid var(--line);
+    background: #fff;
+    color: #4c5b77;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 7px 13px;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: border-color 0.16s, color 0.16s, background 0.16s;
+  }
+  .ghost:hover { border-color: #c8d6f5; color: var(--brand-deep); background: #f8faff; }
+
+  .banner {
+    margin-top: 14px;
+    background: var(--warn-soft);
+    color: #8a5a10;
+    border-radius: 12px;
+    padding: 10px 13px;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+
+  .stem {
+    font-size: 46px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-align: center;
+    padding: 32px 0 6px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stem .q {
+    display: inline-grid;
+    place-items: center;
+    min-width: 76px;
+    height: 58px;
+    margin-left: 6px;
+    border-bottom: 3px dashed #c6d3ec;
+    color: #a4b3cf;
+    font-weight: 500;
+  }
+
+  .stem-note { text-align: center; font-size: 11px; color: #a3aec3; margin-bottom: 24px; }
+
+  .answer-row { display: flex; gap: 10px; }
+
+  #answer {
+    flex: 1;
+    height: 54px;
+    border: 2px solid #dfe7f5;
+    border-radius: 13px;
+    text-align: center;
+    font-size: 22px;
+    font-weight: 600;
+    color: var(--ink);
+    letter-spacing: 0.08em;
+    outline: none;
+    font-family: inherit;
+    transition: border-color 0.16s, box-shadow 0.16s;
+    background: #fbfcff;
+  }
+  #answer::placeholder { font-size: 14px; font-weight: 400; letter-spacing: 0; color: #a9b4c8; }
+  #answer:focus { border-color: var(--brand); box-shadow: 0 0 0 4px rgba(59, 110, 246, 0.12); background: #fff; }
+  #answer:disabled { background: #f4f7fd; color: #98a5bd; }
+
+  .primary {
+    border: 0;
+    background: var(--brand);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 700;
+    padding: 0 24px;
+    height: 54px;
+    border-radius: 13px;
+    cursor: pointer;
+    box-shadow: 0 8px 18px rgba(59, 110, 246, 0.26);
+    transition: background 0.16s, transform 0.12s, box-shadow 0.16s;
+    white-space: nowrap;
+  }
+  .primary:hover { background: var(--brand-deep); }
+  .primary:active { transform: translateY(1px); }
+  .primary:disabled { background: #c6d2ea; box-shadow: none; cursor: default; }
+
+  .primary.small { height: 36px; font-size: 12.5px; padding: 0 14px; border-radius: 10px; box-shadow: none; }
+  .ghost.small { height: 36px; font-size: 12.5px; padding: 0 14px; }
+
+  .hintline { font-size: 12px; color: #9aa6bc; text-align: center; margin: 16px 0 0; }
+
+  .feedback {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 16px;
+    padding: 13px 15px;
+    border-radius: 14px;
+    animation: pop 0.22s ease-out;
+  }
+  @keyframes pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  .feedback.ok { background: var(--ok-soft); }
+  .feedback.warn { background: var(--warn-soft); }
+
+  .ficon {
+    flex: 0 0 auto;
+    width: 26px; height: 26px;
+    border-radius: 50%;
+    display: grid; place-items: center;
+    font-size: 14px; font-weight: 700; color: #fff;
+  }
+  .feedback.ok .ficon { background: var(--ok); }
+  .feedback.warn .ficon { background: #e0a03f; }
+
+  .fbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .fbody b { font-size: 13.5px; }
+  .feedback.ok .fbody b { color: #146c49; }
+  .feedback.warn .fbody b { color: #8a5a10; }
+  .fbody span { font-size: 12px; line-height: 1.5; color: #6c7a92; }
+
+  .card-foot {
+    display: flex; justify-content: space-between; gap: 12px;
+    margin-top: 18px; padding-top: 13px;
+    border-top: 1px solid #f0f3fa;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .card-foot b { color: #46546f; }
+
+  /* ---------- Tutor ---------- */
+  .tutor-panel {
+    position: sticky;
+    top: 88px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    max-height: calc(100vh - 190px);
+    min-height: 480px;
+  }
+
+  .tutor-head {
+    display: flex; gap: 10px; align-items: center;
+    padding: 15px 16px 13px;
+    border-bottom: 1px solid #f1f4fa;
+  }
+
+  .tutor-avatar {
+    width: 32px; height: 32px; border-radius: 10px;
+    background: linear-gradient(140deg, #6f97ff, #3b6ef6);
+    color: #fff; font-size: 13px; font-weight: 700;
+    display: grid; place-items: center;
+    box-shadow: 0 4px 10px rgba(59, 110, 246, 0.25);
+  }
+
+  .tutor-head b { font-size: 13px; display: block; }
+  .tutor-head .muted { font-size: 10.5px; margin-top: 2px; }
+
+  .chat { flex: 1; overflow-y: auto; padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 9px; }
+
+  .bubble {
+    max-width: 88%;
+    font-size: 12.5px;
+    line-height: 1.6;
+    padding: 9px 12px;
+    border-radius: 13px;
+    animation: pop 0.2s ease-out;
+  }
+  .bubble.tutor { align-self: flex-start; background: #eef4ff; color: #2b3853; border-bottom-left-radius: 4px; }
+  .bubble.learner { align-self: flex-end; background: var(--brand); color: #fff; border-bottom-right-radius: 4px; }
+  .bubble.degraded { background: #fff7e8; color: #7d5410; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 14px 10px; }
+
+  .chips button {
+    border: 1px solid #dde6f6;
+    background: #fff;
+    color: #4a5a78;
+    font-size: 11px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .chips button:hover { border-color: #b9cdf7; color: var(--brand-deep); background: #f7faff; }
+
+  .chat-input {
+    display: flex; gap: 8px;
+    padding: 10px 12px 12px;
+    border-top: 1px solid #f1f4fa;
+  }
+  .chat-input input {
+    flex: 1; min-width: 0;
+    height: 38px;
+    border: 1px solid #e2e9f6;
+    border-radius: 10px;
+    padding: 0 11px;
+    font-size: 12.5px;
+    font-family: inherit;
+    outline: none;
+    background: #fbfcff;
+  }
+  .chat-input input:focus { border-color: #b9cdf7; background: #fff; }
+
+  .send {
+    border: 0; background: var(--brand-soft); color: var(--brand-deep);
+    font-size: 12.5px; font-weight: 700;
+    padding: 0 13px; border-radius: 10px; cursor: pointer;
+  }
+  .send:hover { background: #e2ebff; }
+
+  /* ---------- 进度视图 ---------- */
+  .progress-wrap { display: flex; flex-direction: column; gap: 16px; }
+
+  .progress-hero {
+    display: flex; align-items: center; justify-content: space-between; gap: 24px;
+    padding: 24px 28px;
+    background: linear-gradient(120deg, #ffffff 0%, #f7faff 55%, #fff8f1 100%);
+  }
+  .progress-hero h2 { margin: 7px 0 6px; font-size: 22px; letter-spacing: -0.01em; }
+  .progress-hero p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.6; max-width: 560px; }
+
+  .hero-stats { display: flex; gap: 10px; }
+  .stat {
+    min-width: 78px;
+    padding: 10px 14px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.8);
+    border: 1px solid var(--line);
+    text-align: center;
+  }
+  .stat b { display: block; font-size: 20px; letter-spacing: -0.01em; }
+  .stat span { font-size: 10.5px; color: var(--muted); }
+  .stat.ok b { color: var(--ok); }
+  .stat.blue b { color: var(--brand); }
+
+  .progress-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+
+  .kp-section { padding: 20px 22px 22px; }
+  .section-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+  .section-head h3 { margin: 0; font-size: 15px; }
+  .section-head span { font-size: 11px; color: var(--muted); }
+
+  .kp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(212px, 1fr)); gap: 10px; }
+
+  .kp-card {
+    display: flex; align-items: center; gap: 12px;
+    padding: 13px 14px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #fff;
+  }
+  .kp-card.locked { opacity: 0.62; background: #fafbfe; }
+
+  .ring {
+    position: relative;
+    flex: 0 0 auto;
+    width: 50px; height: 50px;
+    border-radius: 50%;
+    background: conic-gradient(var(--brand) calc(var(--p) * 1%), #e9eef8 0);
+    display: grid; place-items: center;
+  }
+  .ring::before { content: ""; position: absolute; inset: 5px; background: #fff; border-radius: 50%; }
+  .ring span { position: relative; z-index: 1; font-size: 11.5px; font-weight: 700; color: #3a4a6b; }
+  .kp-card.mastered .ring { background: conic-gradient(var(--ok) calc(var(--p) * 1%), #e9eef8 0); }
+  .kp-card.locked .ring { background: #edf1f8; }
+  .kp-card.locked .ring span { color: #a4afc3; }
+
+  .kp-info { min-width: 0; }
+  .kp-info .name { font-size: 13px; font-weight: 600; line-height: 1.35; }
+  .kp-info .status { font-size: 10.5px; margin-top: 3px; color: var(--muted); }
+  .kp-info .status.ok { color: var(--ok); }
+  .kp-info .status.blue { color: var(--brand); }
+
+  .side-col { display: flex; flex-direction: column; gap: 16px; }
+
+  .side-card { padding: 18px 18px 20px; }
+  .side-card h3 { margin: 0 0 4px; font-size: 14px; }
+  .side-card .sub { font-size: 10.5px; color: var(--muted); margin-bottom: 12px; }
+
+  .side-text { font-size: 12.5px; line-height: 1.7; color: #4b5a75; margin: 0 0 14px; }
+  .side-text b { color: var(--ink); }
+
+  .primary.block { display: block; width: 100%; height: 42px; font-size: 13px; border-radius: 11px; }
+
+  .recent { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .recent li { display: flex; align-items: center; gap: 9px; padding: 8px 2px; border-bottom: 1px solid #f4f6fb; }
+  .recent li:last-child { border-bottom: 0; }
+  .r-icon {
+    flex: 0 0 auto; width: 18px; height: 18px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 10px; font-weight: 700; color: #fff;
+  }
+  .r-icon.ok { background: var(--ok); }
+  .r-icon.no { background: #e0a03f; }
+  .r-main { flex: 1; min-width: 0; }
+  .r-stem { font-size: 12.5px; font-weight: 600; }
+  .r-meta { font-size: 10px; color: var(--muted); margin-top: 1px; }
+  .r-time { font-size: 10px; color: #a4afc3; }
+
+  /* ---------- 例题弹层 ---------- */
+  .overlay {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(24, 33, 54, 0.42);
+    backdrop-filter: blur(3px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .overlay.show { display: flex; }
+
+  .modal {
+    width: min(520px, 100%);
+    background: #fff;
+    border-radius: 20px;
+    padding: 24px 26px 22px;
+    box-shadow: 0 30px 70px rgba(16, 24, 44, 0.3);
+    animation: pop 0.22s ease-out;
+  }
+
+  .modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .modal-head h3 { margin: 6px 0 0; font-size: 19px; letter-spacing: -0.01em; }
+
+  .icon-btn {
+    border: 0; background: #f2f5fb; color: #6b7891;
+    width: 30px; height: 30px; border-radius: 9px;
+    font-size: 16px; line-height: 1; cursor: pointer;
+  }
+  .icon-btn:hover { background: #e8eefb; color: var(--ink); }
+
+  .tenframe {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+    margin: 20px auto 6px;
+    width: 210px;
+  }
+  .tf-dot { aspect-ratio: 1; border-radius: 50%; background: var(--brand); opacity: 0.9; }
+  .tf-dot.empty { background: transparent; border: 2px dashed #c2d1ee; }
+  .tf-cap { text-align: center; font-size: 11px; color: var(--muted); margin-bottom: 14px; }
+
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .steps li { display: flex; gap: 10px; font-size: 13px; line-height: 1.65; color: #3f4d68; }
+  .step-n {
+    flex: 0 0 auto; width: 20px; height: 20px; margin-top: 1px;
+    border-radius: 50%; background: var(--brand-soft); color: var(--brand-deep);
+    font-size: 10.5px; font-weight: 700; display: grid; place-items: center;
+  }
+  .steps b { color: var(--ink); }
+
+  .example-foot {
+    margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line);
+    font-size: 11.5px; color: var(--muted); line-height: 1.6;
+  }
+
+  /* ---------- 原型控制条 ---------- */
+  .proto-bar {
+    position: fixed;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    z-index: 70;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 12px 8px 14px;
+    background: #1b2439;
+    color: #dce4f5;
+    border-radius: 999px;
+    box-shadow: 0 16px 34px rgba(16, 24, 44, 0.32);
+    font-size: 11px;
+    white-space: nowrap;
+    max-width: calc(100vw - 24px);
+    overflow-x: auto;
+  }
+
+  .proto-tag { font-size: 9.5px; letter-spacing: 0.12em; font-weight: 700; color: #8fa3cc; }
+
+  .proto-bar button {
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: transparent;
+    color: #e6ecf9;
+    font-size: 11px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .proto-bar button:hover { background: rgba(255, 255, 255, 0.1); }
+  .proto-bar button.on { background: #f0b34a; border-color: #f0b34a; color: #241a06; font-weight: 700; }
+
+  .proto-state { color: #8fa3cc; font-size: 10.5px; padding-left: 4px; }
+
+  /* ---------- toast ---------- */
+  .toast {
+    position: fixed;
+    top: 82px; left: 50%;
+    transform: translate(-50%, -8px);
+    z-index: 80;
+    background: #1b2439;
+    color: #fff;
+    font-size: 12px;
+    padding: 9px 16px;
+    border-radius: 999px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  /* ---------- 响应式 ---------- */
+  @media (max-width: 1120px) {
+    .practice-layout { grid-template-columns: minmax(0, 1fr) 326px; }
+    .path-rail { display: none; }
+    .progress-grid { grid-template-columns: 1fr; }
+  }
+
+  @media (max-width: 860px) {
+    .practice-layout { grid-template-columns: 1fr; }
+    .tutor-panel { position: static; max-height: 520px; }
+    .appbar { gap: 12px; padding: 0 14px; }
+    .today { display: none; }
+    .proto-flag { display: none; }
+    .progress-hero { flex-direction: column; align-items: flex-start; }
+    .stem { font-size: 38px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="appbar">
+  <div class="brand">
+    <div class="logo">步</div>
+    <div>
+      <div class="brand-name">小步数学</div>
+      <div class="brand-sub">20以内加减法 · 人教版</div>
+    </div>
+    <span class="proto-flag">PROTOTYPE</span>
+  </div>
+
+  <nav class="tabs">
+    <button class="tab active" data-action="view" data-arg="practice">练习</button>
+    <button class="tab" data-action="view" data-arg="progress">我的进度</button>
+  </nav>
+
+  <div class="appbar-right">
+    <div class="today">今日目标 <b>10</b> 题 · 已完成 <b id="doneCount">3</b></div>
+    <div class="avatar">小</div>
+  </div>
+</header>
+
+<main class="shell" id="app"></main>
+
+<div class="overlay" id="overlay"></div>
+<div class="toast" id="toast"></div>
+
+<div class="proto-bar">
+  <span class="proto-tag">原型控制</span>
+  <button data-action="reset">重置演示</button>
+  <button data-action="sim-wrong">模拟答错</button>
+  <button data-action="toggle-llm" id="llmBtn">模拟讲解失败</button>
+  <button data-action="view" data-arg="progress">进度视图</button>
+  <span class="proto-state" id="protoState"></span>
+</div>
+
+<script>
+  /* ============================================================
+     一次性原型：全部数据在内存里，没有网络请求。
+     真实前端应只通过 /api 端点拿数据（见 spec 的 API 契约）。
+     ============================================================ */
+
+  const KPS = [
+    { id: "add-within-10", name: "10以内加法", prereq: [] },
+    { id: "sub-within-10", name: "10以内减法", prereq: ["add-within-10"] },
+    { id: "add-no-carry-20", name: "20以内不进位加法", prereq: ["add-within-10"] },
+    { id: "sub-no-borrow-20", name: "20以内不退位减法", prereq: ["sub-within-10"] },
+    { id: "add-carry-20", name: "20以内进位加法", prereq: ["add-within-10"] },
+    { id: "sub-borrow-20", name: "20以内退位减法", prereq: ["sub-within-10"] },
+    { id: "chain-add-sub", name: "连加连减", prereq: ["add-carry-20", "sub-borrow-20"] },
+    { id: "mixed-add-sub", name: "加减混合", prereq: ["chain-add-sub"] },
+    { id: "picture-equation", name: "看图列式", prereq: ["mixed-add-sub"] },
+    { id: "word-problem", name: "求一共 / 还剩", prereq: ["mixed-add-sub"] }
+  ];
+
+  // 只给演示用的知识点配题库；其余知识点在原型里不可进入。
+  const QUESTIONS = {
+    "add-carry-20": {
+      low: [[9, 2], [9, 3], [8, 3]],
+      mid: [[8, 5], [7, 6], [9, 4]],
+      high: [[6, 8], [7, 9], [8, 9]]
+    }
+  };
+
+  const DIFF_LABEL = { low: "低", mid: "中", high: "高" };
+
+  const state = {
+    view: "practice",
+    kpId: "add-carry-20",
+    difficulty: "mid",
+    pendingDiff: null,
+    qIndex: 0,
+    question: null,
+    input: "",
+    feedback: null,
+    diffNote: "",
+    streak: 2,
+    llmDown: false,
+    tutorDraft: "",
+    tutor: [
+      { role: "tutor", text: "嗨，我是 Tutor。做题卡住了就问我，我会陪你一步步想，不直接说答案。" }
+    ],
+    history: [
+      { stem: "9 + 4 = ?", correct: false, kp: "20以内进位加法", at: "17:21" },
+      { stem: "7 + 5 = ?", correct: true, kp: "20以内进位加法", at: "17:26" },
+      { stem: "8 + 4 = ?", correct: true, kp: "20以内进位加法", at: "17:33" }
+    ],
+    mastery: {
+      "add-within-10": 0.88,
+      "sub-within-10": 0.81,
+      "add-no-carry-20": 0.74,
+      "sub-no-borrow-20": 0.66,
+      "add-carry-20": 0.42,
+      "sub-borrow-20": 0.28,
+      "chain-add-sub": 0,
+      "mixed-add-sub": 0,
+      "picture-equation": 0,
+      "word-problem": 0
+    }
+  };
+
+  const app = document.getElementById("app");
+  const overlay = document.getElementById("overlay");
+  const toastEl = document.getElementById("toast");
+
+  /* ---------- 小工具 ---------- */
+  const esc = (s) =>
+    String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  const pct = (v) => Math.round(v * 100);
+  const kpName = (id) => (KPS.find((k) => k.id === id) || {}).name || "";
+  const kpOf = (id) => KPS.find((k) => k.id === id);
+
+  function isUnlocked(kp) {
+    return kp.prereq.every((p) => (state.mastery[p] || 0) >= 0.6);
+  }
+
+  function nowLabel() {
+    const d = new Date();
+    return d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  let toastTimer = null;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1900);
+  }
+
+  /* ---------- 出题（模拟出题智能体） ---------- */
+  function pickQuestion() {
+    const bank = QUESTIONS[state.kpId][state.difficulty];
+    const pair = bank[state.qIndex % bank.length];
+    state.qIndex += 1;
+    state.question = {
+      a: pair[0],
+      b: pair[1],
+      answer: pair[0] + pair[1],
+      stem: pair[0] + " + " + pair[1] + " = ?",
+      kpId: state.kpId
+    };
+  }
+
+  function hint(level) {
+    const q = state.question;
+    const need = 10 - q.a;
+    if (level === 1) return "先看 " + q.a + "：它再加几就正好是 10 呢？";
+    return "把 " + q.b + " 拆成 " + need + " 和 " + (q.b - need) + "：" + q.a + " + " + need + " = 10，那 10 + " + (q.b - need) + " 是多少？";
+  }
+
+  function pushTutor(text, degraded) {
+    state.tutor.push({ role: "tutor", text: text, degraded: !!degraded });
+    if (state.tutor.length > 24) state.tutor.shift();
+  }
+
+  /* ---------- 作答 ---------- */
+  function submit() {
+    if (state.feedback === "correct") return;
+    const raw = String(state.input).trim();
+    if (!raw) return toast("先写一个答案吧");
+    if (!/^\d+$/.test(raw)) return toast("写一个数字就好");
+
+    const q = state.question;
+    const correct = Number(raw) === q.answer;
+    state.history.push({ stem: q.stem, correct: correct, kp: kpName(q.kpId), at: nowLabel() });
+
+    if (correct) {
+      state.mastery[q.kpId] = Math.min(0.98, (state.mastery[q.kpId] || 0) + 0.06);
+      state.streak += 1;
+      state.feedback = "correct";
+      state.input = "";
+      state.diffNote = "";
+      state.pendingDiff = null;
+      if (state.streak % 2 === 0 && state.difficulty !== "high") {
+        state.pendingDiff = "up";
+        state.diffNote = "下一题难度升到「" + DIFF_LABEL[state.difficulty === "low" ? "mid" : "high"] + "」";
+      }
+      pushTutor("答对啦！" + q.a + " + " + q.b + " 算得很稳，我们换一道新的。");
+    } else {
+      state.mastery[q.kpId] = Math.max(0.05, (state.mastery[q.kpId] || 0) - 0.05);
+      state.streak = 0;
+      state.feedback = "wrong";
+      state.input = "";
+      state.diffNote = "";
+      state.pendingDiff = "down";
+      pushTutor("这道题先别急着改。" + hint(1));
+    }
+    render();
+  }
+
+  function nextQuestion() {
+    if (state.pendingDiff === "up" && state.difficulty !== "high") {
+      state.difficulty = state.difficulty === "low" ? "mid" : "high";
+    }
+    if (state.pendingDiff === "down" && state.difficulty !== "low") {
+      state.difficulty = state.difficulty === "high" ? "mid" : "low";
+    }
+    state.pendingDiff = null;
+    state.feedback = null;
+    state.input = "";
+    state.diffNote = "";
+    pickQuestion();
+    render();
+  }
+
+  /* ---------- Tutor 回复（模拟引导式答疑） ---------- */
+  function tutorReply(text) {
+    if (state.llmDown) {
+      return {
+        text: "（讲解服务暂时连不上）先用例题里的方法陪你想：把 " + state.question.b + " 拆开，先凑成 10，再加剩下的部分。你试试看？",
+        degraded: true
+      };
+    }
+    if (/答案|多少|结果|几$/.test(text)) {
+      return { text: "答案要自己想出来才记得牢呀。给你一个提示：" + hint(1) };
+    }
+    if (/凑十|为什么|10/.test(text)) {
+      return { text: "因为 10 最好算呀：满十的数一眼就能看出来。把一个数拆开，先凑成 10，再加剩下的部分，就不容易错了。" };
+    }
+    if (/不懂|不会|难|还是/.test(text)) {
+      return { text: "没关系，我们慢一点。" + hint(2) };
+    }
+    return { text: hint(1) };
+  }
+
+  function sendTutor() {
+    const text = String(state.tutorDraft).trim();
+    if (!text) return toast("先写一句想问的话");
+    state.tutor.push({ role: "learner", text: text });
+    const reply = tutorReply(text);
+    pushTutor(reply.text, reply.degraded);
+    state.tutorDraft = "";
+    render();
+  }
+
+  function chip(arg) {
+    if (arg === "hint") {
+      state.tutor.push({ role: "learner", text: "给我一个提示" });
+      pushTutor(hint(1));
+    } else if (arg === "why") {
+      state.tutor.push({ role: "learner", text: "为什么要凑十？" });
+      pushTutor("因为 10 最好算：9 加 1 就满十，剩下的数直接加在 10 上就行。凑十就是把难算的进位加法，变成好算的 10 加几。");
+    } else {
+      state.tutor.push({ role: "learner", text: "我还是不懂" });
+      if (state.llmDown) {
+        pushTutor("（讲解服务暂时连不上）那我们一起看例题：9 差 1 满十，把 4 拆成 1 和 3，先算 9 + 1 = 10，再算 10 + 3。你照着这个步骤看看这道题？", true);
+      } else {
+        pushTutor("那我们看例题。9 + 4：9 差 1 满十，把 4 拆成 1 和 3，先算 9 + 1 = 10，再算 10 + 3 = 13。你试着用这个步骤算算这道题？");
+      }
+    }
+    render();
+  }
+
+  /* ---------- 视图 ---------- */
+  function pathRail() {
+    const items = KPS.map((k, i) => {
+      const m = state.mastery[k.id] || 0;
+      const current = k.id === state.kpId;
+      const locked = !isUnlocked(k);
+      const cls = ["path-item", current ? "current" : "", m >= 0.8 ? "mastered" : "", locked ? "locked" : ""].join(" ");
+      const meta = locked ? "未解锁" : m >= 0.8 ? "已掌握" : "掌握度 " + pct(m) + "%";
+      return (
+        '<div class="' + cls + '">' +
+          '<div class="path-index">' + (m >= 0.8 ? "✓" : i + 1) + "</div>" +
+          '<div class="path-body">' +
+            '<div class="path-name">' + k.name + "</div>" +
+            '<div class="path-meta">' + meta + "</div>" +
+            (locked ? "" : '<div class="mini-bar"><i style="width:' + pct(m) + '%"></i></div>') +
+          "</div>" +
+        "</div>"
+      );
+    }).join("");
+
+    return (
+      '<aside class="card path-rail">' +
+        '<div class="rail-head">学习路径<span>路径规划</span></div>' +
+        items +
+        '<div class="rail-foot">先修知识点掌握度到 60% 后自动解锁下一个。原型里只演示当前知识点。</div>' +
+      "</aside>"
+    );
+  }
+
+  function feedbackBlock() {
+    if (!state.feedback) {
+      return '<p class="hintline">想不出来也没关系，答错后 Tutor 会陪你一步步想。</p>';
+    }
+    if (state.feedback === "correct") {
+      const m = pct(state.mastery[state.kpId] || 0);
+      return (
+        '<div class="feedback ok">' +
+          '<div class="ficon">✓</div>' +
+          '<div class="fbody"><b>答对啦！</b><span>掌握度更新为 ' + m + "%" + (state.diffNote ? "，" + state.diffNote : "，保持这个节奏") + "。</span></div>" +
+          '<button class="primary small" data-action="next">下一题</button>' +
+        "</div>"
+      );
+    }
+    return (
+      '<div class="feedback warn">' +
+        '<div class="ficon">!</div>' +
+        '<div class="fbody"><b>再想想看</b><span>Tutor 在右边问了你一个问题，顺着它想一想，不着急。</span></div>' +
+        '<button class="ghost small" data-action="retry">再试一次</button>' +
+      "</div>"
+    );
+  }
+
+  function recentText() {
+    const rows = state.history.filter((h) => h.kp === kpName(state.kpId)).slice(-5);
+    const ok = rows.filter((r) => r.correct).length;
+    return ok + " 对 " + (rows.length - ok) + " 错";
+  }
+
+  function practiceView() {
+    const kp = kpOf(state.kpId);
+    const q = state.question;
+    const diff = state.difficulty;
+    const disabled = state.feedback === "correct" ? " disabled" : "";
+
+    return (
+      '<div class="practice-layout">' +
+        pathRail() +
+        '<section class="card practice-card">' +
+          '<div class="card-head">' +
+            '<div class="kp-chip"><span class="kp-dot"></span>' + kp.name +
+              '<span class="pill ' + diff + '">难度 ' + DIFF_LABEL[diff] + "</span></div>" +
+            '<button class="ghost" data-action="example">看例题</button>' +
+          "</div>" +
+          (state.llmDown ? '<div class="banner">讲解服务暂时连不上，Tutor 会用备用提示陪你继续。</div>' : "") +
+          '<div class="stem">' + q.a + " + " + q.b + ' = <span class="q">?</span></div>' +
+          '<div class="stem-note">变式题 · 由出题智能体围绕例题生成</div>' +
+          '<div class="answer-row">' +
+            '<input id="answer" inputmode="numeric" autocomplete="off" aria-label="你的答案" placeholder="输入你的答案" value="' + esc(state.input) + '"' + disabled + " />" +
+            '<button class="primary" data-action="submit"' + disabled + ">提交答案</button>" +
+          "</div>" +
+          feedbackBlock() +
+          '<div class="card-foot">' +
+            "<span>本知识点最近 5 题：<b>" + recentText() + "</b></span>" +
+            "<span>连对 <b>" + state.streak + "</b> 题</span>" +
+          "</div>" +
+        "</section>" +
+        tutorPanel() +
+      "</div>"
+    );
+  }
+
+  function bubble(m) {
+    const cls = "bubble " + m.role + (m.degraded ? " degraded" : "");
+    return '<div class="' + cls + '">' + esc(m.text) + "</div>";
+  }
+
+  function tutorPanel() {
+    return (
+      '<aside class="card tutor-panel">' +
+        '<div class="tutor-head">' +
+          '<div class="tutor-avatar">T</div>' +
+          "<div><b>Tutor 小助手</b><div class=\"muted\">引导你想出答案，不直接告诉你</div></div>" +
+        "</div>" +
+        '<div class="chat" id="chat">' + state.tutor.map(bubble).join("") + "</div>" +
+        '<div class="chips">' +
+          '<button data-action="chip" data-arg="hint">给我一个提示</button>' +
+          '<button data-action="chip" data-arg="why">为什么要凑十</button>' +
+          '<button data-action="chip" data-arg="stuck">我还是不懂</button>' +
+        "</div>" +
+        '<div class="chat-input">' +
+          '<input id="tutorInput" aria-label="向 Tutor 提问" placeholder="问问 Tutor…" value="' + esc(state.tutorDraft) + '" />' +
+          '<button class="send" data-action="send">发送</button>' +
+        "</div>" +
+      "</aside>"
+    );
+  }
+
+  function progressView() {
+    const mastered = KPS.filter((k) => (state.mastery[k.id] || 0) >= 0.8).length;
+    const learning = KPS.filter((k) => {
+      const m = state.mastery[k.id] || 0;
+      return isUnlocked(k) && m > 0 && m < 0.8;
+    }).length;
+    const locked = KPS.filter((k) => !isUnlocked(k)).length;
+
+    const cards = KPS.map((k) => {
+      const m = state.mastery[k.id] || 0;
+      const open = isUnlocked(k);
+      const isMastered = m >= 0.8;
+      const cls = ["kp-card", isMastered ? "mastered" : "", open ? "" : "locked"].join(" ");
+      const status = !open
+        ? "未解锁 · 先完成先修知识点"
+        : isMastered
+        ? "已掌握"
+        : m > 0
+        ? "学习中 · 掌握度 " + pct(m) + "%"
+        : "可以开始";
+      const statusCls = isMastered ? "ok" : m > 0 ? "blue" : "";
+      return (
+        '<div class="' + cls + '">' +
+          '<div class="ring" style="--p:' + pct(m) + '"><span>' + (open ? pct(m) + "%" : "—") + "</span></div>" +
+          '<div class="kp-info"><div class="name">' + k.name + "</div>" +
+            '<div class="status ' + statusCls + '">' + status + "</div></div>" +
+        "</div>"
+      );
+    }).join("");
+
+    const recent = state.history.slice(-6).reverse().map((h) =>
+      '<li>' +
+        '<span class="r-icon ' + (h.correct ? "ok" : "no") + '">' + (h.correct ? "✓" : "!") + "</span>" +
+        '<div class="r-main"><div class="r-stem">' + h.stem + '</div><div class="r-meta">' + h.kp + "</div></div>" +
+        '<span class="r-time">' + h.at + "</span>" +
+      "</li>"
+    ).join("");
+
+    const curM = pct(state.mastery[state.kpId] || 0);
+    const need = Math.max(1, Math.ceil((0.6 - (state.mastery[state.kpId] || 0)) / 0.06));
+
+    return (
+      '<div class="progress-wrap">' +
+        '<section class="card progress-hero">' +
+          "<div>" +
+            '<div class="eyebrow">我的进度</div>' +
+            "<h2>" + KPS.length + " 个知识点，已经掌握 " + mastered + " 个</h2>" +
+            '<p>掌握度由学情分析根据最近 5 次作答估算；先修知识点达标后，路径规划会自动解锁下一个。</p>' +
+          "</div>" +
+          '<div class="hero-stats">' +
+            '<div class="stat ok"><b>' + mastered + "</b><span>已掌握</span></div>" +
+            '<div class="stat blue"><b>' + learning + "</b><span>学习中</span></div>" +
+            '<div class="stat"><b>' + locked + "</b><span>待解锁</span></div>" +
+          "</div>" +
+        "</section>" +
+        '<div class="progress-grid">' +
+          '<section class="card kp-section">' +
+            '<div class="section-head"><h3>知识点掌握度</h3><span>共 ' + KPS.length + " 个</span></div>" +
+            '<div class="kp-grid">' + cards + "</div>" +
+          "</section>" +
+          '<div class="side-col">' +
+            '<section class="card side-card">' +
+              "<h3>接下来</h3>" +
+              '<div class="sub">路径规划建议</div>' +
+              '<p class="side-text">继续练 <b>' + kpName(state.kpId) + "</b>，当前掌握度 " + curM + "%。预计再答对 <b>" + need + " 题</b>就能达到 60%，解锁下一个知识点。</p>" +
+              '<button class="primary block" data-action="back-practice">继续练习</button>' +
+            "</section>" +
+            '<section class="card side-card">' +
+              "<h3>最近练习</h3>" +
+              '<div class="sub">共 ' + state.history.length + " 次作答</div>" +
+              '<ul class="recent">' + (recent || '<li class="r-meta">还没有练习记录</li>') + "</ul>" +
+            "</section>" +
+          "</div>" +
+        "</div>" +
+      "</div>"
+    );
+  }
+
+  /* ---------- 例题弹层 ---------- */
+  function openExample() {
+    const dots = Array.from({ length: 10 }, (_, i) =>
+      '<span class="tf-dot' + (i === 9 ? " empty" : "") + '"></span>'
+    ).join("");
+
+    overlay.innerHTML =
+      '<div class="modal">' +
+        '<div class="modal-head">' +
+          "<div>" +
+            '<div class="eyebrow">例题 · 20以内进位加法</div>' +
+            "<h3>9 + 4 怎么用凑十法算？</h3>" +
+          "</div>" +
+          '<button class="icon-btn" data-action="close-example" aria-label="关闭">×</button>' +
+        "</div>" +
+        '<div class="tenframe">' + dots + "</div>" +
+        '<div class="tf-cap">9 个已经填满，还差 1 个就凑成 10</div>' +
+        '<ol class="steps">' +
+          '<li><span class="step-n">1</span><div>9 再加 <b>1</b> 就正好是 10。</div></li>' +
+          '<li><span class="step-n">2</span><div>把 4 拆成 <b>1</b> 和 <b>3</b>。</div></li>' +
+          '<li><span class="step-n">3</span><div>先算 9 + 1 = <b>10</b>，再算 10 + 3 = <b>13</b>。</div></li>' +
+        "</ol>" +
+        '<div class="example-foot">例题是人工整理的内容骨架；练习题是出题智能体围绕它生成的变式题，所以数不一样、方法一样。</div>' +
+      "</div>";
+    overlay.classList.add("show");
+  }
+
+  function closeExample() {
+    overlay.classList.remove("show");
+    overlay.innerHTML = "";
+  }
+
+  /* ---------- 渲染 ---------- */
+  function render() {
+    app.innerHTML = state.view === "progress" ? progressView() : practiceView();
+
+    document.querySelectorAll(".tab").forEach((tab) => {
+      tab.classList.toggle("active", tab.dataset.arg === state.view);
+    });
+
+    document.getElementById("doneCount").textContent = String(state.history.length);
+    document.getElementById("llmBtn").classList.toggle("on", state.llmDown);
+    document.getElementById("protoState").textContent =
+      "掌握度 " + pct(state.mastery[state.kpId] || 0) + "% · 难度" + DIFF_LABEL[state.difficulty] + " · 连对 " + state.streak;
+
+    const chat = document.getElementById("chat");
+    if (chat) chat.scrollTop = chat.scrollHeight;
+
+    if (state.view === "practice" && state.feedback !== "correct") {
+      const input = document.getElementById("answer");
+      if (input) {
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      }
+    }
+  }
+
+  /* ---------- 事件 ---------- */
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-action]");
+    if (!el) return;
+    const action = el.dataset.action;
+    const arg = el.dataset.arg;
+
+    if (action === "view") {
+      state.view = arg;
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } else if (action === "submit") {
+      submit();
+    } else if (action === "next") {
+      nextQuestion();
+    } else if (action === "retry") {
+      state.feedback = null;
+      state.input = "";
+      render();
+    } else if (action === "example") {
+      openExample();
+    } else if (action === "close-example") {
+      closeExample();
+    } else if (action === "chip") {
+      chip(arg);
+    } else if (action === "send") {
+      sendTutor();
+    } else if (action === "back-practice") {
+      state.view = "practice";
+      render();
+    } else if (action === "reset") {
+      initState();
+      toast("已重置演示数据");
+    } else if (action === "sim-wrong") {
+      state.view = "practice";
+      state.feedback = null;
+      state.input = String(state.question.answer + 1);
+      submit();
+    } else if (action === "toggle-llm") {
+      state.llmDown = !state.llmDown;
+      toast(state.llmDown ? "已模拟：讲解服务不可用" : "讲解服务已恢复");
+      render();
+    }
+  });
+
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "answer") state.input = e.target.value;
+    if (e.target.id === "tutorInput") state.tutorDraft = e.target.value;
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      if (e.target.id === "answer") { e.preventDefault(); submit(); }
+      if (e.target.id === "tutorInput") { e.preventDefault(); sendTutor(); }
+    }
+    if (e.key === "Escape" && overlay.classList.contains("show")) closeExample();
+  });
+
+  /* ---------- 初始化 ---------- */
+  function initState() {
+    state.view = "practice";
+    state.kpId = "add-carry-20";
+    state.difficulty = "mid";
+    state.pendingDiff = null;
+    state.qIndex = 0;
+    state.input = "";
+    state.feedback = null;
+    state.diffNote = "";
+    state.streak = 2;
+    state.llmDown = false;
+    state.tutorDraft = "";
+    state.tutor = [
+      { role: "tutor", text: "嗨，我是 Tutor。做题卡住了就问我，我会陪你一步步想，不直接说答案。" }
+    ];
+    state.history = [
+      { stem: "9 + 4 = ?", correct: false, kp: "20以内进位加法", at: "17:21" },
+      { stem: "7 + 5 = ?", correct: true, kp: "20以内进位加法", at: "17:26" },
+      { stem: "8 + 4 = ?", correct: true, kp: "20以内进位加法", at: "17:33" }
+    ];
+    state.mastery = {
+      "add-within-10": 0.88,
+      "sub-within-10": 0.81,
+      "add-no-carry-20": 0.74,
+      "sub-no-borrow-20": 0.66,
+      "add-carry-20": 0.42,
+      "sub-borrow-20": 0.28,
+      "chain-add-sub": 0,
+      "mixed-add-sub": 0,
+      "picture-equation": 0,
+      "word-problem": 0
+    };
+    pickQuestion();
+    render();
+  }
+
+  // 便于直接跳到某个状态：?view=progress、?demo=wrong、?demo=llm
+  function applyUrlState() {
+    const p = new URLSearchParams(location.search);
+    if (p.get("view") === "progress") state.view = "progress";
+    if (p.get("demo") === "llm") state.llmDown = true;
+    if (p.get("demo") === "example") {
+      render();
+      openExample();
+      return;
+    }
+    if (p.get("demo") === "correct") {
+      state.input = String(state.question.answer);
+      submit();
+      return;
+    }
+    if (p.get("demo") === "wrong") {
+      state.input = String(state.question.answer + 1);
+      submit();
+      return;
+    }
+    render();
+  }
+
+  initState();
+  applyUrlState();
+</script>
+</body>
+</html>
