@@ -121,6 +121,7 @@ def test_exhausted_retries_return_503_with_chinese_detail(db_path: Path) -> None
     assert response.status_code == 503
     detail = response.json()["detail"]
     assert "连续 3 次" in detail
+    assert "出题失败" in detail
     assert "不符" in detail
     assert len(provider.calls) == 3
     assert records == []
