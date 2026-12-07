@@ -43,8 +43,15 @@ class CurrentExampleOut(BaseModel):
     explanation: str
 
 
+class MasteryOut(BaseModel):
+    """单个知识点的掌握度：0.0–1.0 的滑动窗口正确率；null 表示还没练过、没有估计。"""
+
+    knowledge_point: KnowledgePointOut
+    mastery: float | None
+
+
 class ProgressOut(BaseModel):
-    """学习者在图谱上的当前位置，用于断点续练与进度视图。"""
+    """学习者在图谱上的当前位置与各知识点掌握度，用于断点续练与进度视图。"""
 
     knowledge_point: KnowledgePointOut
     position: int
@@ -52,6 +59,7 @@ class ProgressOut(BaseModel):
     answered_at_current: int
     questions_per_point: int
     completed: bool
+    mastery: list[MasteryOut]
 
 
 class QuestionOut(BaseModel):

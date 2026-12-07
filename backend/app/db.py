@@ -53,3 +53,14 @@ def ensure_schema() -> None:
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS knowledge_point_mastery (
+                learner_id TEXT NOT NULL,
+                knowledge_point_id TEXT NOT NULL,
+                mastery REAL NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (learner_id, knowledge_point_id)
+            )
+            """
+        )

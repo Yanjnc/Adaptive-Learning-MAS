@@ -58,3 +58,19 @@ def records_for_learner(learner_id: str) -> list[AnswerRecord]:
         )
         for row in rows
     ]
+
+
+def correct_flags_for(learner_id: str, knowledge_point_id: str) -> list[bool]:
+    """某知识点上按时间先后排列的对错序列，供学情分析计算掌握度。"""
+    ensure_schema()
+    with closing(connect()) as connection:
+        rows = connection.execute(
+            """
+            SELECT correct FROM answer_records
+            WHERE learner_id = ? AND knowledge_point_id = ?
+            ORDER BY id
+            """,
+            (learner_id, knowledge_point_id),
+        ).fetchall()
+
+    return [bool(row["correct"]) for row in rows]

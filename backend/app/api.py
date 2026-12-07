@@ -1,6 +1,7 @@
 """学习循环端点：图谱内容、例题、取题、作答、进度与答题记录。
 
-本工单按图谱固定顺序推进（掌握度自适应留待 03），进度按匿名学习者 ID 持久化。
+作答后由学情分析按滑动窗口正确率更新掌握度（03 纯增量接入），
+推进仍按图谱固定顺序，自适应选点留待 04。
 """
 
 from fastapi import APIRouter, Header
@@ -12,6 +13,7 @@ from app.graph import (
     knowledge_point_order,
     select_knowledge_point,
 )
+from app.mastery import mastery_for_learner, update_mastery
 from app.progress import Progress, get_progress, save_progress
 from app.records import records_for_learner, save_answer
 from app.schemas import (
@@ -24,6 +26,7 @@ from app.schemas import (
     GraphKnowledgePointOut,
     KnowledgeGraphOut,
     KnowledgePointOut,
+    MasteryOut,
     ProgressOut,
     QuestionOut,
 )
@@ -94,6 +97,7 @@ def submit_answer(
     question = _current_point(graph, progress).question_at(progress.answered_count)
     correct = question.is_correct(submission.answer)
     save_answer(learner_id, question, submission.answer, correct)
+    update_mastery(learner_id, question.knowledge_point.id)
 
     answered = progress.answered_count + 1
     if answered >= QUESTIONS_PER_POINT:
@@ -111,11 +115,12 @@ def submit_answer(
 def get_current_progress(
     learner_id: str = Header(alias="X-Learner-Id"),
 ) -> ProgressOut:
-    """当前在图谱上的位置；凭匿名 ID 重开即可回到这里。"""
+    """当前在图谱上的位置与各知识点掌握度；凭匿名 ID 重开即可回到这里。"""
     graph = load_knowledge_graph()
     progress = get_progress(learner_id)
     order = knowledge_point_order(graph)
     point = _current_point(graph, progress)
+    mastery = mastery_for_learner(learner_id)
     return ProgressOut(
         knowledge_point=KnowledgePointOut(id=point.id, name=point.name),
         position=min(progress.position, len(order)),
@@ -123,6 +128,13 @@ def get_current_progress(
         answered_at_current=progress.answered_count,
         questions_per_point=QUESTIONS_PER_POINT,
         completed=progress.position >= len(order),
+        mastery=[
+            MasteryOut(
+                knowledge_point=KnowledgePointOut(id=point.id, name=point.name),
+                mastery=mastery.get(point.id),
+            )
+            for point in graph.knowledge_points
+        ],
     )
 
 

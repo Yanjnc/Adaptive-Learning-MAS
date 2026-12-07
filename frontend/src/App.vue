@@ -3,9 +3,14 @@ import { computed, onMounted, ref } from 'vue'
 
 import { getLearnerId } from './learner'
 
+interface KnowledgePoint {
+  id: string
+  name: string
+}
+
 interface Question {
   id: string
-  knowledge_point: { id: string; name: string }
+  knowledge_point: KnowledgePoint
   stem: string
 }
 
@@ -13,15 +18,44 @@ interface Feedback {
   correct: boolean
 }
 
+interface MasteryEntry {
+  knowledge_point: KnowledgePoint
+  /** 0–1 的滑动窗口正确率；null 表示还没练过、没有估计。 */
+  mastery: number | null
+}
+
+interface Progress {
+  knowledge_point: KnowledgePoint
+  position: number
+  total_points: number
+  answered_at_current: number
+  questions_per_point: number
+  completed: boolean
+  mastery: MasteryEntry[]
+}
+
 const learnerId = getLearnerId()
 const question = ref<Question | null>(null)
+const progress = ref<Progress | null>(null)
 const answer = ref('')
 const feedback = ref<Feedback | null>(null)
 const error = ref('')
+const progressError = ref('')
 const feedbackTitle = computed(() => (feedback.value?.correct ? '答对啦！' : '再想想看'))
 const feedbackType = computed(() => (feedback.value?.correct ? 'success' : 'warning'))
+const positionText = computed(() => {
+  if (progress.value === null) return ''
+  if (progress.value.completed) return '全部知识点都练完啦'
+  const point = progress.value.knowledge_point
+  return `正在学：${point.name}（第 ${progress.value.position + 1} / ${progress.value.total_points} 个）`
+})
 
 onMounted(async () => {
+  await loadQuestion()
+  await loadProgress()
+})
+
+async function loadQuestion(): Promise<void> {
   try {
     const response = await fetch('/api/question', {
       headers: { 'X-Learner-Id': learnerId },
@@ -31,7 +65,19 @@ onMounted(async () => {
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '加载题目失败'
   }
-})
+}
+
+async function loadProgress(): Promise<void> {
+  try {
+    const response = await fetch('/api/progress', {
+      headers: { 'X-Learner-Id': learnerId },
+    })
+    if (!response.ok) throw new Error(`加载进度失败（${response.status}）`)
+    progress.value = (await response.json()) as Progress
+  } catch (caught) {
+    progressError.value = caught instanceof Error ? caught.message : '加载进度失败'
+  }
+}
 
 async function submitAnswer(): Promise<void> {
   feedback.value = null
@@ -47,9 +93,14 @@ async function submitAnswer(): Promise<void> {
     })
     if (!response.ok) throw new Error(`提交失败（${response.status}）`)
     feedback.value = (await response.json()) as Feedback
+    await loadProgress() // 掌握度刚被更新，进度视图跟着刷新
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '提交失败'
   }
+}
+
+function masteryPercent(mastery: number): number {
+  return Math.round(mastery * 100)
 }
 </script>
 
@@ -90,18 +141,48 @@ async function submitAnswer(): Promise<void> {
         />
       </template>
     </el-card>
+
+    <el-card class="progress-card">
+      <template #header><span>我的进度</span></template>
+
+      <p v-if="progressError" class="error">{{ progressError }}</p>
+      <p v-else-if="!progress" class="loading">正在加载进度…</p>
+
+      <template v-else>
+        <p class="position">{{ positionText }}</p>
+        <div
+          v-for="entry in progress.mastery"
+          :key="entry.knowledge_point.id"
+          class="mastery-row"
+        >
+          <span class="mastery-name">{{ entry.knowledge_point.name }}</span>
+          <el-progress
+            v-if="entry.mastery !== null"
+            class="mastery-bar"
+            :percentage="masteryPercent(entry.mastery)"
+          />
+          <span v-else class="mastery-empty">还没练过</span>
+        </div>
+      </template>
+    </el-card>
   </main>
 </template>
 
 <style scoped>
 .page {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
   padding: 48px 16px;
 }
 
-.practice {
+.practice,
+.progress-card {
   width: min(560px, 100%);
+}
+
+.progress-card {
+  margin-top: 20px;
 }
 
 .header {
@@ -128,6 +209,32 @@ async function submitAnswer(): Promise<void> {
 
 .feedback {
   margin-top: 20px;
+}
+
+.position {
+  color: #606266;
+  margin: 0 0 12px;
+}
+
+.mastery-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mastery-name {
+  flex: 0 0 130px;
+  color: #303133;
+  font-size: 14px;
+}
+
+.mastery-bar {
+  flex: 1;
+}
+
+.mastery-empty {
+  color: #909399;
+  font-size: 13px;
 }
 
 .error {
