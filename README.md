@@ -137,7 +137,7 @@ cd frontend && npm ci && npm run dev
 SQLite 三张表（`backend/app/db.py`）：
 
 - `answer_records`：答题记录——学习者 ID、题目快照（ID/题面/知识点/难度档）、作答、对错、时间。**学习者的掌握度与难度档都由它推演，不另存状态。**
-- `generated_questions`：生成题缓存——按（知识点, 难度档, 档内第几题）唯一，含题面、答案、来源（`llm` / `fallback`）。内容是公共的，学习者之间共享同一道题；缓存是判分不错位的前提（LLM 输出不可复现）。
+- `generated_questions`：变式题缓存——按（知识点, 难度档, 档内第几题）唯一，含题面、答案、来源（`llm` / `fallback`）。内容是公共的，学习者之间共享同一道题；缓存是判分不错位的前提（LLM 输出不可复现）。
 - `tutor_messages`：答疑消息——按（学习者, 题目）归属，含角色、正文、是否降级、时间。
 
 内容骨架是人工整理的 10 个**知识点** / 11 条先修边 / 每点三档参考题与例题：`backend/app/data/knowledge_graph.json`。
@@ -146,18 +146,19 @@ SQLite 三张表（`backend/app/db.py`）：
 
 ```bash
 cd backend
-./.venv/Scripts/python.exe -m pytest -q                       # 200+ 条，全部经 HTTP 缝隙
+./.venv/Scripts/python.exe -m pytest -q                       # 202 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
 ./.venv/Scripts/python.exe -m mypy --strict app tests
 ./.venv/Scripts/python.exe -m ruff check .
 ./.venv/Scripts/python.exe -m ruff format --check .
 cd ../frontend && npm run build                               # vue-tsc 类型检查 + vite 构建
 ```
 
-测试口径（见 `.scratch/adaptive-math-tutor/spec.md` 的 Testing Decisions）：只测外部行为，主缝隙是 HTTP API 层，LLM 由脚本化假 provider 驱动并可注入超时/坏输出；真实 DeepSeek 不进自动化测试。
+测试口径（见 `.scratch/adaptive-math-tutor/spec.md` 的 Testing Decisions）：**主缝隙是 HTTP API 层**，断言学习者看到的题、反馈、进度与落库快照；LLM 由脚本化假 provider 驱动并可注入超时/坏输出，真实 DeepSeek 不进自动化测试。规格授权的两处辅助缝隙（滑动窗口**掌握度**、图谱选点）做函数级测试；校验门、例题变形、泄题判定、难度档另有纯函数测试——都是无 I/O 的确定性算法，边界用例在 HTTP 层构造代价过高（略超出规格点名的两处，属有意扩展）。
 
 ## 已知限制（如实说明）
 
 - **无 key 时的内容质量**：降级题来自例题程序化变形，题型单一；答疑是固定兜底提示。系统保证「闭环不中断」，不保证「讲解质量」。
+- **答错后 Tutor 引导的是「换过之后的新题」**：答错即降档、出题位随之推进，所以自动答疑讲的是当前这道更容易的题，而不是刚答错的那道；学习者提交的答案也不携带题目标识，极端情况下（两个标签页）重复提交会被判到当前新题上——前端已加提交防重入，服务端的题目定位口径列为待评审（见工单 15）。
 - **泄题判定是规则启发式**（`tutor_guidance.reveals_answer`）：隐蔽泄题可能漏判；模型偶发「等于 X」紧跟答案数字时可能误判，学习者会看到兜底提示但仍可继续解题。
 - **掌握度只是滑动窗口正确率**（最近 3 题，阈值 0.8），不是 ELO/遗忘曲线——那是正赛的模型演进对比。
 - **不做诊断题组**：新学习者从入口知识点、中性先验起步，前几题的表现决定后面去哪。

@@ -56,7 +56,7 @@ def test_non_numeric_answer_gets_incorrect_feedback(learner: Learner) -> None:
 def test_submission_is_recorded_with_question_snapshot(
     learner: Learner, provider: ReferenceVariantProvider
 ) -> None:
-    """作答落 SQLite，题目快照（生成题 ID 与题面）、作答、对错、难度、时间都可追溯。"""
+    """作答落 SQLite，题目快照（变式题 ID 与题面）、作答、对错、难度、时间都可追溯。"""
     question = learner.question(LEARNER_A_HEADERS)
     learner.answer_correctly(LEARNER_A_HEADERS)
 

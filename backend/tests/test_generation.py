@@ -1,4 +1,4 @@
-"""出题智能体的 HTTP 行为：生成题进入练习流、坏输出重试、重试耗尽降级为例题变形。
+"""出题智能体的 HTTP 行为：变式题进入练习流、坏输出重试、重试耗尽降级为例题变形。
 
 LLM 调用全部由脚本化假 provider 驱动；在 provider 缝隙边界断言调用次数与
 提示内容，在 HTTP 缝隙断言学习者看到的题、反馈与落库快照。
@@ -20,7 +20,6 @@ from app.main import create_app
 from app.models import Difficulty
 from app.providers import LLMTimeoutError
 from app.providers.fake import ScriptedProvider
-from app.question_generation import SYSTEM_PROMPT
 
 HEADERS = {"X-Learner-Id": "learner-a"}
 VALID = json.dumps({"stem": "2 + 5 = ?", "answer": 7}, ensure_ascii=False)
@@ -71,7 +70,10 @@ def test_prompt_carries_point_example_and_reference_question(db_path: Path) -> N
         client.get("/api/question", headers=HEADERS)
 
     request = provider.calls[0]
-    assert request.system == SYSTEM_PROMPT
+    # 断言提示口径的关键约束，而不是复述被测常量——常量对常量测不出回归。
+    assert "人教版" in request.system
+    assert "变式题" in request.system
+    assert "JSON" in request.system
     assert "知识点: add-within-10" in request.user
     assert "知识点名称: 10以内加法" in request.user
     assert "难度: medium" in request.user

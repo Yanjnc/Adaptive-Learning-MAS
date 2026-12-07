@@ -1,4 +1,4 @@
-"""生成题缓存：按（知识点, 难度档, 档内第几题）落库，供学习循环复用。
+"""变式题缓存：按（知识点, 难度档, 档内第几题）落库，供学习循环复用。
 
 这是**内容缓存，不是学习者会话状态**：同一个（知识点, 档位, 档内第几题）
 无论哪个学习者来取，拿到的都是同一道变式题；学习者状态仍然只由答题记录
@@ -30,7 +30,7 @@ class GeneratedQuestion:
 
 
 def generated_question_id(knowledge_point_id: str, difficulty: Difficulty, slot: int) -> str:
-    """生成题的稳定 ID：同一出题位永远得到同一个 ID，便于缓存与复盘。"""
+    """变式题的稳定 ID：同一出题位永远得到同一个 ID，便于缓存与复盘。"""
     return f"gen:{knowledge_point_id}:{difficulty.value}:{slot}"
 
 
@@ -71,7 +71,7 @@ def save_generated(question: GeneratedQuestion) -> GeneratedQuestion:
 
     stored = get_generated(question.knowledge_point_id, question.difficulty, question.slot)
     if stored is None:
-        raise RuntimeError("生成题落库后读不回来")
+        raise RuntimeError("变式题落库后读不回来")
     return stored
 
 

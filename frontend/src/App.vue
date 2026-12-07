@@ -83,6 +83,8 @@ const tutorMessages = ref<TutorMessage[]>([])
 const tutorDraft = ref('')
 const tutorError = ref('')
 const tutorBusy = ref(false)
+/** 提交中：防连点/回车把同一道题写成两条记录，判分与连对计数会因此错位。 */
+const submitting = ref(false)
 const tutorLog = ref<HTMLElement | null>(null)
 const feedbackTitle = computed(() => (feedback.value?.correct ? '答对啦！' : '再想想看'))
 const feedbackType = computed(() => (feedback.value?.correct ? 'success' : 'warning'))
@@ -154,6 +156,9 @@ async function loadProgress(): Promise<void> {
 }
 
 async function submitAnswer(): Promise<void> {
+  // 空答案不提交：服务端会判错并降档，学习者却以为自己还没答。
+  if (submitting.value || answer.value.trim() === '') return
+  submitting.value = true
   feedback.value = null
   error.value = ''
   const previousQuestionId = question.value?.id
@@ -177,6 +182,8 @@ async function submitAnswer(): Promise<void> {
     if (!feedback.value.correct) await askTutor('')
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '提交失败'
+  } finally {
+    submitting.value = false
   }
 }
 
@@ -275,7 +282,13 @@ function masteryPercent(mastery: number): number {
             placeholder="输入你的答案"
             @keyup.enter="submitAnswer"
           />
-          <el-button type="primary" size="large" @click="submitAnswer">
+          <el-button
+            type="primary"
+            size="large"
+            :loading="submitting"
+            :disabled="submitting || answer.trim() === ''"
+            @click="submitAnswer"
+          >
             提交答案
           </el-button>
         </div>
@@ -300,7 +313,7 @@ function masteryPercent(mastery: number): number {
 
       <div ref="tutorLog" class="tutor-log">
         <p v-if="tutorMessages.length === 0" class="tutor-empty">
-          算错了也没关系，点“问问 Tutor”，或者直接说出你的卡点。
+          算错了也没关系——答错会自动请你提问，你也可以在这里说说卡在哪一步。
         </p>
         <div
           v-for="(entry, index) in tutorMessages"

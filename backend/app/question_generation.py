@@ -2,7 +2,8 @@
 
 LLM 输出不可信，所以每次生成都要重算题面、核对数值范围与档位；不合格就
 重新调用 provider，最多 ``question_generation_attempts`` 次。用尽仍失败抛
-``QuestionGenerationError``，由 API 层转成 503——本票不做降级（工单 07）。
+``QuestionGenerationError``，由协调者降级为例题变形（工单 07）；只有连降级
+都做不出时，才由 API 层转成 503。
 """
 
 from __future__ import annotations

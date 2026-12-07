@@ -21,7 +21,8 @@ from app.question_generation import QuestionGenerationError
 class _MissingKeyProvider(LLMProvider):
     """没有配置 API key 时的占位实现：调用即抛结构化错误，而不是启动崩溃。
 
-    于是缺 key 时取题端点回 503，应用本身仍能起、其余端点（图谱、进度）可用。
+    于是缺 key 时取题走降级路径（回 200、题目来自例题变形且 ``degraded=true``），
+    应用本身仍能起、其余端点（图谱、例题、进度）可用；连降级都失败才回 503。
     """
 
     def complete(self, request: LLMRequest) -> str:
