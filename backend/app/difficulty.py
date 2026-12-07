@@ -7,9 +7,25 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from app.config import AppConfig
-from app.models import Difficulty
+from app.models import AnswerRecord, Difficulty
+
+
+@dataclass(frozen=True)
+class PracticeSlot:
+    """练习阶段的出题位：当前难度档，以及这一档上已经出过几题。"""
+
+    difficulty: Difficulty
+    served: int
+
+
+def practice_slot(answers: Sequence[AnswerRecord], config: AppConfig) -> PracticeSlot:
+    """从某知识点的答题记录推出该出哪一档、档内第几题。"""
+    difficulty = difficulty_after([answer.correct for answer in answers], config)
+    served = sum(1 for answer in answers if answer.difficulty is difficulty)
+    return PracticeSlot(difficulty=difficulty, served=served)
 
 
 def difficulty_after(results: Sequence[bool], config: AppConfig) -> Difficulty:

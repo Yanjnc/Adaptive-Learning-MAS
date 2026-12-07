@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.config import AppConfig, load_config
-from app.difficulty import difficulty_after
+from app.config import load_config
+from app.difficulty import practice_slot
 from app.graph import (
     KnowledgeGraph,
     KnowledgePointNode,
@@ -54,10 +54,9 @@ class _Location:
 class Coordinator:
     """协调者（agent）：调度学情分析与路径规划，维护学习循环。"""
 
-    def __init__(self, graph: KnowledgeGraph, config: AppConfig | None = None) -> None:
+    def __init__(self, graph: KnowledgeGraph) -> None:
         self._graph = graph
         self._points = {point.id: point for point in graph.knowledge_points}
-        self._config = config
 
     def current_point(self, learner_id: str) -> KnowledgePointNode:
         """诊断→规划：学习者现在该练的知识点。"""
@@ -66,10 +65,8 @@ class Coordinator:
     def current_question(self, learner_id: str) -> Question:
         """诊断→规划→练习（出题）：当前知识点在它当前难度档上的下一道练习题。"""
         located = self._locate(learner_id)
-        answers = located.profile.answers_for(located.point.id)
-        difficulty = difficulty_after([answer.correct for answer in answers], self._settings)
-        served_at_tier = sum(1 for answer in answers if answer.difficulty is difficulty)
-        return located.point.question_at(difficulty, served_at_tier)
+        slot = practice_slot(located.profile.answers_for(located.point.id), load_config())
+        return located.point.question_at(slot.difficulty, slot.served)
 
     def submit_answer(self, learner_id: str, answer: str) -> bool:
         """练习：程序判定对错，答题记录（含难度档）落库；只反馈对错，不公布答案。
@@ -84,10 +81,8 @@ class Coordinator:
     def progress(self, learner_id: str) -> LearningProgress:
         """诊断→规划，汇报学习者当前在图谱上的位置与各知识点掌握度。"""
         located = self._locate(learner_id)
-        threshold = self._settings.mastery_threshold
-        mastered = sum(
-            1 for estimate in located.profile.estimates.values() if estimate >= threshold
-        )
+        threshold = load_config().mastery_threshold
+        mastered = sum(1 for estimate in located.profile.mastery.values() if estimate >= threshold)
         return LearningProgress(
             knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),
             mastered_points=mastered,
@@ -96,23 +91,18 @@ class Coordinator:
             mastery=[
                 PointMastery(
                     knowledge_point=KnowledgePoint(id=known.id, name=known.name),
-                    mastery=located.profile.mastery.get(known.id),
+                    mastery=located.profile.displayed_mastery(known.id),
                 )
                 for known in self._graph.knowledge_points
             ],
         )
 
-    @property
-    def _settings(self) -> AppConfig:
-        """集中配置；装配时没注入就按默认路径读，测试可注入定制参数。"""
-        return self._config if self._config is not None else load_config()
-
     def _locate(self, learner_id: str) -> _Location:
         """诊断→规划，定位学习者：要练的知识点、学情结论、全图谱是否已掌握。"""
         records = records_for_learner(learner_id)
-        config = self._settings
+        config = load_config()
         profile = analyse(records, (point.id for point in self._graph.knowledge_points), config)
-        planned = select_knowledge_point(self._graph, profile.estimates, config.mastery_threshold)
+        planned = select_knowledge_point(self._graph, profile.mastery, config.mastery_threshold)
         if planned is not None:
             return _Location(point=planned, profile=profile, completed=False)
 

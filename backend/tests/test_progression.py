@@ -138,6 +138,22 @@ def test_progress_is_isolated_per_learner(learner: Learner) -> None:
     assert current_point(learner, OTHER_HEADERS) == "add-within-10"
 
 
+def test_mastered_count_agrees_with_the_displayed_mastery(learner: Learner) -> None:
+    """「已掌握几个」与进度条同源：答对两题时掌握度还是中性先验，两边都不算已掌握。"""
+    learner.answer_correctly(LEARNER_HEADERS)
+    learner.answer_correctly(LEARNER_HEADERS)
+
+    progress = learner.progress(LEARNER_HEADERS)
+    at_threshold = [
+        entry
+        for entry in progress["mastery"]
+        if entry["mastery"] is not None and entry["mastery"] >= 0.8
+    ]
+
+    assert learner.mastery(LEARNER_HEADERS)["add-within-10"] == 0.5  # 中性先验
+    assert progress["mastered_points"] == len(at_threshold) == 0
+
+
 # 练习阶段：难度档随表现升降。
 
 

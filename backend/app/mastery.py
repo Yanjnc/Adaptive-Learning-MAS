@@ -2,8 +2,9 @@
 
 掌握度 = 该知识点最近 N 题的正确率（算法见 sliding_window，N 来自集中配置）。
 这里只做估计，不单独落库：答题记录是唯一的事实来源，每次诊断都从记录重算。
-估计结果供路径规划选点与进度视图展示。正赛升级为 ELO + 遗忘曲线时，替换本
-模块的算法即可。
+估计结果供路径规划选点、进度视图展示与「已掌握几个」计数——三处用同一份数，
+不会出现「进度条 100% 却说一个都没掌握」。正赛升级为 ELO + 遗忘曲线时，替换
+本模块的算法即可。
 """
 
 from __future__ import annotations
@@ -24,18 +25,15 @@ class MasteryProfile:
     """各知识点的答题记录，按作答先后；没练过的知识点不在其中。"""
 
     mastery: dict[str, float]
-    """有作答的知识点 → 最近 N 题的正确率；供进度视图展示。"""
-
-    estimates: dict[str, float]
-    """每个知识点 → 供路径规划选点的掌握度估计。"""
+    """每个知识点 → 掌握度估计（0–1）：练满滑动窗口用正确率，否则用中性先验。"""
 
     def answers_for(self, point_id: str) -> list[AnswerRecord]:
         """某知识点的答题记录，按作答先后；没练过就是空列表。"""
         return self.answers.get(point_id, [])
 
-    def correctness(self, point_id: str) -> list[bool]:
-        """某知识点的对错序列，供难度档推演。"""
-        return [record.correct for record in self.answers_for(point_id)]
+    def displayed_mastery(self, point_id: str) -> float | None:
+        """进度视图用：没练过的知识点没有估计，返回 None；其余与选点用的估计一致。"""
+        return self.mastery[point_id] if self.answers_for(point_id) else None
 
 
 def analyse(
@@ -51,15 +49,13 @@ def analyse(
         answers.setdefault(record.knowledge_point.id, []).append(record)
 
     mastery: dict[str, float] = {}
-    for point_id, point_answers in answers.items():
+    for point_id in knowledge_point_ids:
+        point_answers = answers.get(point_id, [])
         window = sliding_window_mastery(
             [record.correct for record in point_answers], config.mastery_window_size
         )
-        if window is not None:
-            mastery[point_id] = window
-
-    estimates: dict[str, float] = {}
-    for point_id in knowledge_point_ids:
-        enough_evidence = len(answers.get(point_id, [])) >= config.mastery_window_size
-        estimates[point_id] = mastery[point_id] if enough_evidence else config.neutral_prior_mastery
-    return MasteryProfile(answers=answers, mastery=mastery, estimates=estimates)
+        enough_evidence = len(point_answers) >= config.mastery_window_size
+        mastery[point_id] = (
+            window if enough_evidence and window is not None else config.neutral_prior_mastery
+        )
+    return MasteryProfile(answers=answers, mastery=mastery)

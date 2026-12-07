@@ -1,7 +1,8 @@
 """难度档升降的确定性算法（spec Testing Decisions 的辅助缝隙）。
 
-升降档只看某个知识点的对错序列，无 I/O，直接在纯函数上构造边界用例；
-HTTP 层的「作答后题目难度真的变了」另见 test_adaptive_loop.py。
+升降档的常规路径（连对升档、答错降档、阈值改配置即改行为）由 HTTP 层的
+test_progression.py 覆盖；这里只补 HTTP 层构造代价过高的边界用例：封顶封底、
+「连续」的语义、整段历史的推演。
 """
 
 from __future__ import annotations
@@ -29,21 +30,6 @@ def config(**overrides: int) -> AppConfig:
 def test_new_knowledge_point_starts_at_medium() -> None:
     """还没练过的知识点从中档起步：不预设学习者水平，先给中间的挑战。"""
     assert difficulty_after([], config()) is Difficulty.MEDIUM
-
-
-def test_correct_answers_below_the_streak_stay_on_the_same_tier() -> None:
-    """连对不足阈值不升档：阈值是 2 题，答对 1 题仍在中档。"""
-    assert difficulty_after([True], config()) is Difficulty.MEDIUM
-
-
-def test_reaching_the_correct_streak_raises_one_tier() -> None:
-    """连对恰好达到阈值即升一档：连对 2 题从中档升到高档。"""
-    assert difficulty_after([True, True], config()) is Difficulty.HIGH
-
-
-def test_a_wrong_answer_lowers_one_tier() -> None:
-    """答错即降一档：中档答错落到低档。"""
-    assert difficulty_after([False], config()) is Difficulty.LOW
 
 
 def test_difficulty_is_capped_at_the_hardest_tier() -> None:
@@ -77,14 +63,6 @@ def test_raising_and_lowering_compose_over_the_whole_history(
 ) -> None:
     """档位按整段历史逐步推演：升过档再答错会落回来，降过档再连对也会升上去。"""
     assert difficulty_after(results, config()) is expected
-
-
-def test_thresholds_come_from_config() -> None:
-    """阈值集中配置：连对 3 题才升档时，连对 2 题仍留在中档。"""
-    strict = config(correct_streak_to_raise_difficulty=3)
-
-    assert difficulty_after([True, True], strict) is Difficulty.MEDIUM
-    assert difficulty_after([True, True, True], strict) is Difficulty.HIGH
 
 
 def test_raising_twice_from_the_easiest_tier_reaches_the_hardest() -> None:

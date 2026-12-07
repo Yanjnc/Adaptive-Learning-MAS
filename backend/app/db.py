@@ -7,6 +7,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from app.models import Difficulty
+
 
 def database_path() -> Path:
     configured = os.environ.get("ADAPTIVE_MATH_DB")
@@ -34,7 +36,7 @@ def ensure_schema() -> None:
                 question_stem TEXT NOT NULL,
                 knowledge_point_id TEXT NOT NULL,
                 knowledge_point_name TEXT NOT NULL,
-                difficulty TEXT NOT NULL DEFAULT 'medium',
+                difficulty TEXT NOT NULL,
                 answer TEXT NOT NULL,
                 correct INTEGER NOT NULL,
                 answered_at TEXT NOT NULL
@@ -49,9 +51,13 @@ def ensure_schema() -> None:
 
 
 def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:
-    """03 及以前的库没有难度列：补上并给历史记录中档默认值，老学习者的记录不丢。"""
+    """03 及以前的库没有难度列：补上并给历史记录中档默认值，老学习者的记录不丢。
+
+    ALTER TABLE 的 DEFAULT 只收字面量，不能绑参数，所以这里把枚举值插进 DDL。
+    """
     columns = {row["name"] for row in connection.execute("PRAGMA table_info(answer_records)")}
     if "difficulty" not in columns:
         connection.execute(
-            "ALTER TABLE answer_records ADD COLUMN difficulty TEXT NOT NULL DEFAULT 'medium'"
+            "ALTER TABLE answer_records ADD COLUMN difficulty TEXT NOT NULL "
+            f"DEFAULT '{Difficulty.MEDIUM.value}'"
         )

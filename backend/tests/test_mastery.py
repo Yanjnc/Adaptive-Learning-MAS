@@ -27,7 +27,7 @@ def mastery_by_point(client: TestClient, headers: dict[str, str]) -> dict[str, f
 
 
 def test_progress_shows_mastery_after_answer(client: TestClient) -> None:
-    """答对一题后，进度视图里该知识点掌握度为 1.0，还没练过的知识点没有估计。"""
+    """答对一题还不足以估计水平：掌握度仍是中性先验，没练过的知识点没有估计。"""
     client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": "7"})
 
     mastery = mastery_by_point(client, LEARNER_A_HEADERS)
@@ -35,28 +35,37 @@ def test_progress_shows_mastery_after_answer(client: TestClient) -> None:
     graph = client.get("/api/knowledge-graph").json()
     point_ids = [point["id"] for point in graph["knowledge_points"]]
     assert list(mastery) == point_ids  # 展示顺序与知识图谱一致
-    assert mastery["add-within-10"] == 1.0
+    assert mastery["add-within-10"] == 0.5  # 窗口没练满，按中性先验估计
     assert mastery["subtract-within-10"] is None
     assert len(mastery) == len(point_ids)
 
 
+def test_mastery_shows_real_accuracy_once_the_window_is_full(client: TestClient) -> None:
+    """练满滑动窗口（N=3）后，掌握度就是这三题的正确率，不再是先验。"""
+    for answer in ["7", "7", "8"]:  # 对、对、错
+        client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": answer})
+
+    assert mastery_by_point(client, LEARNER_A_HEADERS)["add-within-10"] == pytest.approx(2 / 3)
+
+
 def test_mastery_reflects_wrong_answers(client: TestClient) -> None:
-    """窗口含错题：一题答对一题答错，掌握度是一半，而不是全对。"""
-    client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": "7"})
-    client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": "8"})
+    """窗口含错题：练满三题后一错两对，掌握度是三分之二，而不是全对。"""
+    for answer in ["7", "8", "7"]:
+        client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": answer})
 
     mastery = mastery_by_point(client, LEARNER_A_HEADERS)
 
-    assert mastery["add-within-10"] == 0.5
+    assert mastery["add-within-10"] == pytest.approx(2 / 3)
 
 
-def test_mastery_is_isolated_per_learner(client: TestClient) -> None:
+def test_mastery_is_isolated_per_learner(learner: Learner) -> None:
     """两个匿名学习者各练各的，掌握度按 ID 隔离。"""
-    client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": "7"})
-    client.post("/api/answers", headers=LEARNER_B_HEADERS, json={"answer": "8"})
+    for _ in range(3):
+        learner.answer_correctly(LEARNER_A_HEADERS)
+        learner.answer_wrongly(LEARNER_B_HEADERS)
 
-    a_mastery = mastery_by_point(client, LEARNER_A_HEADERS)
-    b_mastery = mastery_by_point(client, LEARNER_B_HEADERS)
+    a_mastery = learner.mastery(LEARNER_A_HEADERS)
+    b_mastery = learner.mastery(LEARNER_B_HEADERS)
 
     assert a_mastery["add-within-10"] == 1.0
     assert b_mastery["add-within-10"] == 0.0
@@ -113,14 +122,17 @@ def test_mastery_only_counts_the_recent_window(learner: Learner) -> None:
 
 
 def test_mastery_is_persisted_and_seen_after_reopen(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer_key: dict[str, int]
 ) -> None:
     """掌握度落 SQLite：关掉再打开，凭同一个匿名 ID 仍能看到。"""
     db = tmp_path / "learning.sqlite3"
     monkeypatch.setenv("ADAPTIVE_MATH_DB", str(db))
 
     with TestClient(create_app()) as first_session:
-        first_session.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": "7"})
+        first_session_learner = Learner(first_session, answer_key)
+        for _ in range(3):
+            first_session_learner.answer_correctly(LEARNER_A_HEADERS)
 
     with TestClient(create_app()) as reopened:
-        assert mastery_by_point(reopened, LEARNER_A_HEADERS)["add-within-10"] == 1.0
+        returned = Learner(reopened, answer_key)
+        assert returned.mastery(LEARNER_A_HEADERS)["add-within-10"] == 1.0
