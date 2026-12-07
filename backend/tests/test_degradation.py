@@ -1,0 +1,106 @@
+"""出题链路降级：provider 故障注入下端到端行为可验证。
+
+假 provider 按脚本注入超时/坏输出，测试只经 HTTP 观察学习者看到的题与反馈；
+降级题的答案由测试自带的独立算术算出，不复用后端校验门或降级实现。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from independent_answers import solve_stem
+
+from app.config import load_config
+from app.generated import get_generated
+from app.main import create_app
+from app.models import Difficulty
+from app.providers import LLMTimeoutError
+from app.providers.fake import ScriptedProvider
+
+HEADERS = {"X-Learner-Id": "learner-a"}
+VALID = json.dumps({"stem": "2 + 5 = ?", "answer": 7}, ensure_ascii=False)
+WRONG_ANSWER = json.dumps({"stem": "2 + 5 = ?", "answer": 8}, ensure_ascii=False)
+EXAMPLE = "2 + 3 = ?"
+
+
+@pytest.fixture(autouse=True)
+def _default_config() -> Iterator[None]:
+    """每张测试都从默认配置起跑，避免别的测试留下的配置缓存串味。"""
+    load_config.cache_clear()
+    yield
+    load_config.cache_clear()
+
+
+def test_timeout_exhausts_retries_then_degrades_to_a_valid_question(db_path: Path) -> None:
+    """provider 一直超时：取题回 200 且降级题能按测试独立算出的答案答对。"""
+    provider = ScriptedProvider([LLMTimeoutError("模拟超时")] * 3)
+
+    with TestClient(create_app(provider=provider)) as client:
+        response = client.get("/api/question", headers=HEADERS)
+        assert response.status_code == 200
+        question = response.json()
+        assert question["stem"] != EXAMPLE
+        answer = solve_stem(question["stem"])
+        feedback = client.post("/api/answers", headers=HEADERS, json={"answer": str(answer)})
+
+    assert feedback.json() == {"correct": True}
+    assert len(provider.calls) == 3
+    stored = get_generated("add-within-10", Difficulty.MEDIUM, 0)
+    assert stored is not None
+    assert stored.source == "fallback"
+
+
+@pytest.mark.parametrize("bad_output", [WRONG_ANSWER, "不是 JSON"])
+def test_bad_output_exhausts_retries_then_degrades(db_path: Path, bad_output: str) -> None:
+    """连续坏输出（算式错/非 JSON）耗尽重试后同样降级，学习循环不中断。"""
+    provider = ScriptedProvider([bad_output] * 3)
+
+    with TestClient(create_app(provider=provider)) as client:
+        response = client.get("/api/question", headers=HEADERS)
+        assert response.status_code == 200
+        question = response.json()
+        assert question["stem"] != EXAMPLE
+        feedback = client.post(
+            "/api/answers", headers=HEADERS, json={"answer": str(solve_stem(question["stem"]))}
+        )
+
+    assert feedback.json() == {"correct": True}
+    assert len(provider.calls) == 3
+
+
+def test_fallback_is_cached_for_the_same_slot(db_path: Path) -> None:
+    """同一出题位重复取题返回同一道降级题：缓存生效，判分不会错位。"""
+    provider = ScriptedProvider([LLMTimeoutError("模拟超时")] * 3)
+
+    with TestClient(create_app(provider=provider)) as client:
+        first = client.get("/api/question", headers=HEADERS).json()
+        second = client.get("/api/question", headers=HEADERS).json()
+
+    assert first == second
+    assert len(provider.calls) == 3
+
+
+def test_next_slot_retries_llm_after_a_fallback(db_path: Path) -> None:
+    """降级只影响当前出题位：作答推进后下一位重新尝试 LLM 并拿到 LLM 题。"""
+    provider = ScriptedProvider([LLMTimeoutError("模拟超时")] * 3 + [VALID])
+
+    with TestClient(create_app(provider=provider)) as client:
+        first = client.get("/api/question", headers=HEADERS).json()
+        client.post(
+            "/api/answers", headers=HEADERS, json={"answer": str(solve_stem(first["stem"]))}
+        )
+        second = client.get("/api/question", headers=HEADERS).json()
+
+    assert first["id"] == "gen:add-within-10:medium:0"
+    assert second["id"] == "gen:add-within-10:medium:1"
+    assert second["stem"] == "2 + 5 = ?"
+    assert len(provider.calls) == 4
+
+    fallback = get_generated("add-within-10", Difficulty.MEDIUM, 0)
+    llm = get_generated("add-within-10", Difficulty.MEDIUM, 1)
+    assert fallback is not None and fallback.source == "fallback"
+    assert llm is not None and llm.source == "llm"

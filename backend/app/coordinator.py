@@ -22,7 +22,8 @@ from app.graph import (
 from app.mastery import MasteryProfile, analyse
 from app.models import Difficulty, KnowledgePoint, Question
 from app.providers import LLMProvider
-from app.question_generation import QuestionGenerator
+from app.question_fallback import fallback_draft
+from app.question_generation import QuestionGenerationError, QuestionGenerator
 from app.records import records_for_learner, save_answer
 
 
@@ -96,9 +97,20 @@ class Coordinator:
         slot: int,
         max_attempts: int,
     ) -> GeneratedQuestion:
-        """生成一道通过校验的变式题并落库；重试耗尽时抛 QuestionGenerationError。"""
+        """生成一道通过校验的变式题并落库；LLM 耗尽重试时降级为例题变形。
+
+        降级题同样过校验门、同样落库：出题位此后复用这一道，判分不会错位。
+        不事后用 LLM 题覆盖已缓存的降级题——取题与提交之间题面变了会判分错位；
+        出题位随作答推进，下一个位会重新尝试 LLM，所以降级是逐位、可自愈的。
+        """
         generator = QuestionGenerator(self._provider, max_attempts=max_attempts)
-        draft = generator.generate(point, difficulty)
+        try:
+            draft = generator.generate(point, difficulty)
+            source = "llm"
+        except QuestionGenerationError:
+            draft = fallback_draft(point, difficulty)
+            source = "fallback"
+
         return save_generated(
             GeneratedQuestion(
                 id=generated_question_id(point.id, difficulty, slot),
@@ -107,7 +119,7 @@ class Coordinator:
                 slot=slot,
                 stem=draft.stem,
                 answer=draft.answer,
-                source="llm",
+                source=source,
             )
         )
 
