@@ -1,0 +1,123 @@
+"""协调者：驱动学习循环（诊断→规划→练习；答疑见工单 08）。
+
+学习循环不另存一份会话状态：每次请求都由学情分析从答题记录重新诊断，再交
+路径规划选点。于是中断后凭匿名 ID 回来自然接上，掌握度与难度档也不会和答题
+记录对不上。各智能体是独立模块（学情分析 mastery、路径规划 graph.select_knowledge_point、
+难度档 difficulty），协调者只负责阶段流转（ADR-0001）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from app.config import AppConfig, load_config
+from app.difficulty import difficulty_after
+from app.graph import (
+    KnowledgeGraph,
+    KnowledgePointNode,
+    knowledge_point_order,
+    select_knowledge_point,
+)
+from app.mastery import MasteryProfile, analyse
+from app.models import KnowledgePoint, Question
+from app.records import records_for_learner, save_answer
+
+
+@dataclass(frozen=True)
+class PointMastery:
+    """单个知识点的掌握度；None 表示还没练过、没有估计。"""
+
+    knowledge_point: KnowledgePoint
+    mastery: float | None
+
+
+@dataclass(frozen=True)
+class LearningProgress:
+    """学习循环的当前状态：在练哪个知识点、已掌握多少、各知识点掌握度。"""
+
+    knowledge_point: KnowledgePoint
+    mastered_points: int
+    total_points: int
+    completed: bool
+    mastery: list[PointMastery]
+
+
+@dataclass(frozen=True)
+class _Location:
+    """诊断→规划的结论：该练哪个知识点、学情如何、全图谱是否已掌握。"""
+
+    point: KnowledgePointNode
+    profile: MasteryProfile
+    completed: bool
+
+
+class Coordinator:
+    """协调者（agent）：调度学情分析与路径规划，维护学习循环。"""
+
+    def __init__(self, graph: KnowledgeGraph, config: AppConfig | None = None) -> None:
+        self._graph = graph
+        self._points = {point.id: point for point in graph.knowledge_points}
+        self._config = config
+
+    def current_point(self, learner_id: str) -> KnowledgePointNode:
+        """诊断→规划：学习者现在该练的知识点。"""
+        return self._locate(learner_id).point
+
+    def current_question(self, learner_id: str) -> Question:
+        """诊断→规划→练习（出题）：当前知识点在它当前难度档上的下一道练习题。"""
+        located = self._locate(learner_id)
+        answers = located.profile.answers_for(located.point.id)
+        difficulty = difficulty_after([answer.correct for answer in answers], self._settings)
+        served_at_tier = sum(1 for answer in answers if answer.difficulty is difficulty)
+        return located.point.question_at(difficulty, served_at_tier)
+
+    def submit_answer(self, learner_id: str, answer: str) -> bool:
+        """练习：程序判定对错，答题记录（含难度档）落库；只反馈对错，不公布答案。
+
+        掌握度与难度档不在这里改：下一次诊断会从答题记录重算，达标即换点。
+        """
+        question = self.current_question(learner_id)
+        correct = question.is_correct(answer)
+        save_answer(learner_id, question, answer, correct)
+        return correct
+
+    def progress(self, learner_id: str) -> LearningProgress:
+        """诊断→规划，汇报学习者当前在图谱上的位置与各知识点掌握度。"""
+        located = self._locate(learner_id)
+        threshold = self._settings.mastery_threshold
+        mastered = sum(
+            1 for estimate in located.profile.estimates.values() if estimate >= threshold
+        )
+        return LearningProgress(
+            knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),
+            mastered_points=mastered,
+            total_points=len(self._graph.knowledge_points),
+            completed=located.completed,
+            mastery=[
+                PointMastery(
+                    knowledge_point=KnowledgePoint(id=known.id, name=known.name),
+                    mastery=located.profile.mastery.get(known.id),
+                )
+                for known in self._graph.knowledge_points
+            ],
+        )
+
+    @property
+    def _settings(self) -> AppConfig:
+        """集中配置；装配时没注入就按默认路径读，测试可注入定制参数。"""
+        return self._config if self._config is not None else load_config()
+
+    def _locate(self, learner_id: str) -> _Location:
+        """诊断→规划，定位学习者：要练的知识点、学情结论、全图谱是否已掌握。"""
+        records = records_for_learner(learner_id)
+        config = self._settings
+        profile = analyse(records, (point.id for point in self._graph.knowledge_points), config)
+        planned = select_knowledge_point(self._graph, profile.estimates, config.mastery_threshold)
+        if planned is not None:
+            return _Location(point=planned, profile=profile, completed=False)
+
+        # 全部掌握后没有新点可规划：留在最后练过的知识点上温故。
+        last_practised = (
+            records[-1].knowledge_point.id if records else knowledge_point_order(self._graph)[0]
+        )
+        return _Location(point=self._points[last_practised], profile=profile, completed=True)

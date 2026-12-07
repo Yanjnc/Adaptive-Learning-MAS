@@ -34,33 +34,24 @@ def ensure_schema() -> None:
                 question_stem TEXT NOT NULL,
                 knowledge_point_id TEXT NOT NULL,
                 knowledge_point_name TEXT NOT NULL,
+                difficulty TEXT NOT NULL DEFAULT 'medium',
                 answer TEXT NOT NULL,
                 correct INTEGER NOT NULL,
                 answered_at TEXT NOT NULL
             )
             """
         )
+        _add_difficulty_column_to_old_table(connection)
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_answer_records_learner "
             "ON answer_records (learner_id, id)"
         )
+
+
+def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:
+    """03 及以前的库没有难度列：补上并给历史记录中档默认值，老学习者的记录不丢。"""
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(answer_records)")}
+    if "difficulty" not in columns:
         connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS learner_progress (
-                learner_id TEXT PRIMARY KEY,
-                position INTEGER NOT NULL,
-                answered_count INTEGER NOT NULL
-            )
-            """
-        )
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS knowledge_point_mastery (
-                learner_id TEXT NOT NULL,
-                knowledge_point_id TEXT NOT NULL,
-                mastery REAL NOT NULL,
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (learner_id, knowledge_point_id)
-            )
-            """
+            "ALTER TABLE answer_records ADD COLUMN difficulty TEXT NOT NULL DEFAULT 'medium'"
         )

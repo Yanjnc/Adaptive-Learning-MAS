@@ -1,106 +1,277 @@
-"""固定顺序推进与断点续练，全部经 HTTP API 验证。"""
+"""协调者学习循环的外部行为：自适应选点、断点续练、难度档升降（主缝隙）。
 
+02 的固定顺序由「诊断→规划」取代：滑动窗口练满 N 题、正确率不低于达标阈值才算
+掌握，未达标重练、掌握后沿先修边前进。默认配置窗口 N=3、阈值 0.8——连续答对
+3 题才前进；答错正确率就不够，一直重练。
+
+练习阶段按难度档出题：中档起步、连对 2 题升档、答错 1 题降档（阈值集中配置）。
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
 from pathlib import Path
 
 import pytest
+from conftest import Learner
 from fastapi.testclient import TestClient
 
+from app.config import load_config
 from app.main import create_app
 
 LEARNER_HEADERS = {"X-Learner-Id": "learner-a"}
 OTHER_HEADERS = {"X-Learner-Id": "learner-b"}
 
-
-def current_point(client: TestClient, headers: dict[str, str]) -> str:
-    return str(client.get("/api/progress", headers=headers).json()["knowledge_point"]["id"])
-
-
-def answer(client: TestClient, headers: dict[str, str], value: str) -> None:
-    response = client.post("/api/answers", headers=headers, json={"answer": value})
-    assert response.status_code == 200
-
-
-def test_learner_practices_each_point_in_fixed_order(client: TestClient) -> None:
-    """练满每个知识点的 N 题后，沿图谱顺序进入下一个知识点。"""
-    graph = client.get("/api/knowledge-graph").json()
-    points = {point["id"]: point for point in graph["knowledge_points"]}
-    n = client.get("/api/progress", headers=LEARNER_HEADERS).json()["questions_per_point"]
-
-    start = current_point(client, LEARNER_HEADERS)
-    assert start == "add-within-10"
-
-    # 每个知识点练满 N 题：题面来自该知识点，例题讲解也随知识点切换。
-    for expected in ["add-within-10", "subtract-within-10", "make-ten"]:
-        assert current_point(client, LEARNER_HEADERS) == expected
-        example = client.get("/api/example", headers=LEARNER_HEADERS).json()
-        assert example["knowledge_point"]["id"] == expected
-        assert example["explanation"] == points[expected]["example"]["explanation"]
-        for _ in range(n):
-            question = client.get("/api/question", headers=LEARNER_HEADERS).json()
-            assert question["knowledge_point"]["id"] == expected
-            # 题目里不含答案，按知识点顺序提交正确答案（本知识点答案统一为固定值）。
-            answer(client, LEARNER_HEADERS, _correct_answer(expected))
-
-    assert current_point(client, LEARNER_HEADERS) == "add-within-20-no-carry"
+# 全部答对时规划沿先修边走出的路径（掌握一个才放行下一个）。
+ADAPTIVE_PATH = [
+    "add-within-10",
+    "subtract-within-10",
+    "make-ten",
+    "add-within-20-no-carry",
+    "subtract-within-20-no-borrow",
+    "add-within-20-carry",
+    "subtract-within-20-borrow",
+    "add-subtract-relation",
+    "solve-unknown-addend",
+    "mixed-within-20",
+]
 
 
-def _correct_answer(point_id: str) -> str:
-    """按内容骨架中该知识点第一道题的答案作答。"""
-    answers = {
-        "add-within-10": "7",
-        "subtract-within-10": "4",
-        "make-ten": "14",
-        "add-within-20-no-carry": "15",
-    }
-    return answers[point_id]
+def current_point(learner: Learner, headers: dict[str, str]) -> str:
+    progress = learner.progress(headers)
+    point: str = progress["knowledge_point"]["id"]
+    return point
+
+
+def test_new_learner_starts_at_the_entry_point(learner: Learner) -> None:
+    """诊断：新学习者不做题组，从图谱入口知识点起步，还没有掌握任何知识点。"""
+    progress = learner.progress(LEARNER_HEADERS)
+
+    assert progress["knowledge_point"] == {"id": "add-within-10", "name": "10以内加法"}
+    assert progress["mastered_points"] == 0
+    assert progress["total_points"] == 10
+    assert progress["completed"] is False
+    assert all(entry["mastery"] is None for entry in progress["mastery"])
+
+
+def test_learner_stays_until_mastery_reaches_threshold(learner: Learner) -> None:
+    """未达标重练：窗口没练满时按中性先验估计，答对两题也不前进；第三题练满且全对才前进。"""
+    learner.answer_correctly(LEARNER_HEADERS)
+    learner.answer_correctly(LEARNER_HEADERS)
+
+    assert current_point(learner, LEARNER_HEADERS) == "add-within-10"
+    assert learner.progress(LEARNER_HEADERS)["mastered_points"] == 0
+
+    learner.answer_correctly(LEARNER_HEADERS)
+
+    progress = learner.progress(LEARNER_HEADERS)
+    assert progress["knowledge_point"]["id"] == "subtract-within-10"
+    assert progress["mastered_points"] == 1
+    assert progress["completed"] is False
+    assert learner.mastery(LEARNER_HEADERS)["add-within-10"] == 1.0
+
+
+def test_wrong_answers_keep_the_learner_replaying(learner: Learner) -> None:
+    """答错不前进：正确率不达标就一直重练本知识点，不再按题数固定推进。"""
+    for _ in range(5):
+        learner.answer_wrongly(LEARNER_HEADERS)
+
+    progress = learner.progress(LEARNER_HEADERS)
+    assert progress["knowledge_point"]["id"] == "add-within-10"
+    assert progress["mastered_points"] == 0
+    assert learner.mastery(LEARNER_HEADERS)["add-within-10"] == 0.0
+
+
+def test_learner_follows_prerequisites_to_completion(learner: Learner) -> None:
+    """掌握后沿先修边前进：每个知识点练到掌握，全图谱掌握后标记完成。"""
+    for expected in ADAPTIVE_PATH:
+        assert current_point(learner, LEARNER_HEADERS) == expected
+        for _ in range(3):
+            learner.answer_correctly(LEARNER_HEADERS)
+
+    progress = learner.progress(LEARNER_HEADERS)
+    assert progress["completed"] is True
+    assert progress["mastered_points"] == progress["total_points"] == 10
+
+
+def test_completed_learner_keeps_practising_the_last_point(learner: Learner) -> None:
+    """全部掌握后没有新点可规划：留在最后练的知识点上温故，继续作答也不报错。"""
+    for _ in ADAPTIVE_PATH:
+        for _ in range(3):
+            learner.answer_correctly(LEARNER_HEADERS)
+
+    learner.answer_correctly(LEARNER_HEADERS)  # 仍在 mixed-within-20 上作答
+
+    question = learner.question(LEARNER_HEADERS)
+    assert question["knowledge_point"]["id"] == "mixed-within-20"
+    assert learner.progress(LEARNER_HEADERS)["completed"] is True
 
 
 def test_progress_is_persisted_and_resumed_by_learner_id(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer_key: dict[str, int]
 ) -> None:
-    """中断后重新打开，凭同一个匿名 ID 回到上次进度。"""
+    """中断后重新打开，凭同一个匿名 ID 回到上次进度，连下一道题都一致。"""
     db_path = tmp_path / "learning.sqlite3"
     monkeypatch.setenv("ADAPTIVE_MATH_DB", str(db_path))
 
     with TestClient(create_app()) as first_session:
-        n = first_session.get("/api/progress", headers=LEARNER_HEADERS).json()[
-            "questions_per_point"
-        ]
-        for _ in range(n + 1):
-            answer(first_session, LEARNER_HEADERS, "7")
-        before = current_point(first_session, LEARNER_HEADERS)
-        assert before == "subtract-within-10"
+        reopening = Learner(first_session, answer_key)
+        reopening.answer_correctly(LEARNER_HEADERS)
+        reopening.answer_correctly(LEARNER_HEADERS)
+        assert current_point(reopening, LEARNER_HEADERS) == "add-within-10"
+        question_before = reopening.question(LEARNER_HEADERS)
 
     # 模拟关掉浏览器再打开：新的 TestClient、同一个匿名 ID、同一个 SQLite 文件。
     with TestClient(create_app()) as reopened:
-        assert current_point(reopened, LEARNER_HEADERS) == before
-        assert reopened.get("/api/question", headers=LEARNER_HEADERS).json()[
-            "knowledge_point"
-        ]["id"] == before
-        assert reopened.get("/api/example", headers=LEARNER_HEADERS).json()[
-            "knowledge_point"
-        ]["id"] == before
+        returned = Learner(reopened, answer_key)
+        assert current_point(returned, LEARNER_HEADERS) == "add-within-10"
+        assert returned.question(LEARNER_HEADERS) == question_before
 
 
-def test_progress_is_isolated_per_learner(client: TestClient) -> None:
-    """两个匿名学习者各练各的，进度互不干扰。"""
-    n = client.get("/api/progress", headers=LEARNER_HEADERS).json()["questions_per_point"]
-    for _ in range(n):
-        answer(client, LEARNER_HEADERS, "7")
+def test_progress_is_isolated_per_learner(learner: Learner) -> None:
+    """两个匿名学习者各练各的：一个已经掌握入口知识点，另一个仍从入口起步。"""
+    for _ in range(3):
+        learner.answer_correctly(LEARNER_HEADERS)
 
-    assert current_point(client, LEARNER_HEADERS) == "subtract-within-10"
-    assert current_point(client, OTHER_HEADERS) == "add-within-10"
+    assert current_point(learner, LEARNER_HEADERS) == "subtract-within-10"
+    assert current_point(learner, OTHER_HEADERS) == "add-within-10"
 
 
-def test_progress_reports_completion_after_all_points(client: TestClient) -> None:
-    """练完整张图谱后进度标记为完成，继续作答也不报错。"""
-    graph = client.get("/api/knowledge-graph").json()
-    n = client.get("/api/progress", headers=LEARNER_HEADERS).json()["questions_per_point"]
+# 练习阶段：难度档随表现升降。
 
-    for _ in range(len(graph["knowledge_points"]) * n):
-        answer(client, LEARNER_HEADERS, "0")
 
-    progress = client.get("/api/progress", headers=LEARNER_HEADERS).json()
-    assert progress["completed"] is True
-    assert progress["position"] == progress["total_points"]
-    assert client.get("/api/question", headers=LEARNER_HEADERS).status_code == 200
+def test_new_knowledge_point_is_practised_at_medium_difficulty(learner: Learner) -> None:
+    """新知识点从中档练起：还没表现可依据，先给中间的挑战。"""
+    assert learner.difficulty(LEARNER_HEADERS) == "medium"
+    assert learner.question(LEARNER_HEADERS)["id"] == "add-within-10-medium"
+
+
+def test_consecutive_correct_answers_raise_the_difficulty(learner: Learner) -> None:
+    """连对升档：阈值是 2 题，答对一题仍在中档，答对第二题就换成高档题。"""
+    learner.answer_correctly(LEARNER_HEADERS)
+    assert learner.difficulty(LEARNER_HEADERS) == "medium"
+
+    learner.answer_correctly(LEARNER_HEADERS)
+
+    assert learner.difficulty(LEARNER_HEADERS) == "high"
+    assert learner.question(LEARNER_HEADERS)["id"] == "add-within-10-high"
+
+
+def test_a_wrong_answer_lowers_the_difficulty(learner: Learner) -> None:
+    """答错降档：中档答错一题就换回低档题，让学习者先站稳再往上走。"""
+    learner.answer_wrongly(LEARNER_HEADERS)
+
+    assert learner.difficulty(LEARNER_HEADERS) == "low"
+    assert learner.question(LEARNER_HEADERS)["id"] == "add-within-10-low"
+
+
+def test_lowered_difficulty_climbs_back_after_consecutive_correct_answers(
+    learner: Learner,
+) -> None:
+    """档位按整段历史推演：降过档再连对两题，又回到中档。"""
+    learner.answer_wrongly(LEARNER_HEADERS)
+    learner.answer_correctly(LEARNER_HEADERS)
+    learner.answer_correctly(LEARNER_HEADERS)
+
+    assert learner.difficulty(LEARNER_HEADERS) == "medium"
+
+
+def test_each_answer_record_keeps_the_difficulty_it_was_served_at(learner: Learner) -> None:
+    """答题记录留下当时的难度档：升档前后的记录能看出档位变化，便于复盘。"""
+    learner.answer_correctly(LEARNER_HEADERS)
+    learner.answer_correctly(LEARNER_HEADERS)
+    learner.answer_correctly(LEARNER_HEADERS)
+
+    records = learner.records(LEARNER_HEADERS)
+
+    assert [record["difficulty"] for record in records] == ["medium", "medium", "high"]
+
+
+def test_difficulty_restarts_at_medium_after_changing_knowledge_point(learner: Learner) -> None:
+    """难度档按知识点各算各的：换到新知识点后重新从中档起步。"""
+    for _ in range(3):
+        learner.answer_correctly(LEARNER_HEADERS)
+
+    assert current_point(learner, LEARNER_HEADERS) == "subtract-within-10"
+    assert learner.difficulty(LEARNER_HEADERS) == "medium"
+
+
+def test_difficulty_thresholds_come_from_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer_key: dict[str, int]
+) -> None:
+    """阈值集中配置：把升档阈值改成 1 题，答对一题就升到高档，不改代码。"""
+    config = tmp_path / "config.json"
+    config.write_text(
+        json.dumps(
+            {
+                "mastery_window_size": 3,
+                "mastery_threshold": 0.8,
+                "neutral_prior_mastery": 0.5,
+                "correct_streak_to_raise_difficulty": 1,
+                "wrong_streak_to_lower_difficulty": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ADAPTIVE_MATH_CONFIG", str(config))
+    monkeypatch.setenv("ADAPTIVE_MATH_DB", str(tmp_path / "learning.sqlite3"))
+    load_config.cache_clear()
+    try:
+        with TestClient(create_app()) as client:
+            tuned = Learner(client, answer_key)
+            tuned.answer_correctly(LEARNER_HEADERS)
+
+            assert tuned.difficulty(LEARNER_HEADERS) == "high"
+    finally:
+        load_config.cache_clear()
+
+
+def test_records_saved_before_difficulty_existed_still_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer_key: dict[str, int]
+) -> None:
+    """老库没有难度列也不丢历史：补列后老记录按中档读出来，接着练不受影响。"""
+    db = tmp_path / "learning.sqlite3"
+    monkeypatch.setenv("ADAPTIVE_MATH_DB", str(db))
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            """
+            CREATE TABLE answer_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                learner_id TEXT NOT NULL,
+                question_id TEXT NOT NULL,
+                question_stem TEXT NOT NULL,
+                knowledge_point_id TEXT NOT NULL,
+                knowledge_point_name TEXT NOT NULL,
+                answer TEXT NOT NULL,
+                correct INTEGER NOT NULL,
+                answered_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO answer_records (
+                learner_id, question_id, question_stem,
+                knowledge_point_id, knowledge_point_name,
+                answer, correct, answered_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "learner-a",
+                "add-within-10-1",
+                "3 + 4 = ?",
+                "add-within-10",
+                "10以内加法",
+                "7",
+                1,
+                "2026-12-07T00:00:00+00:00",
+            ),
+        )
+
+    with TestClient(create_app()) as client:
+        old_learner = Learner(client, answer_key)
+
+        records = old_learner.records(LEARNER_HEADERS)
+        assert [record["difficulty"] for record in records] == ["medium"]
+        assert old_learner.answer_correctly(LEARNER_HEADERS) == {"correct": True}

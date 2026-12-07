@@ -13,14 +13,15 @@ LEARNER_B_HEADERS = {"X-Learner-Id": "learner-b"}
 
 
 def test_learner_sees_the_practice_question(client: TestClient) -> None:
-    """学习者打开答题界面即可看到当前练习题。"""
+    """学习者打开答题界面即可看到当前练习题（新知识点从中档练起）。"""
     response = client.get("/api/question", headers=LEARNER_A_HEADERS)
 
     assert response.status_code == 200
     assert response.json() == {
-        "id": "add-within-10-1",
+        "id": "add-within-10-medium",
         "knowledge_point": {"id": "add-within-10", "name": "10以内加法"},
         "stem": "3 + 4 = ?",
+        "difficulty": "medium",
     }
 
 
@@ -42,7 +43,7 @@ def test_wrong_answer_gets_incorrect_feedback(client: TestClient, submitted: str
 
 
 def test_submission_is_recorded_with_question_snapshot(client: TestClient) -> None:
-    """作答落 SQLite，题目快照、作答、对错、时间都可追溯。"""
+    """作答落 SQLite，题目快照、作答、对错、难度、时间都可追溯。"""
     client.post("/api/answers", headers=LEARNER_A_HEADERS, json={"answer": "7"})
 
     response = client.get("/api/answers", headers=LEARNER_A_HEADERS)
@@ -51,9 +52,10 @@ def test_submission_is_recorded_with_question_snapshot(client: TestClient) -> No
     records = response.json()
     assert len(records) == 1
     record = records[0]
-    assert record["question_id"] == "add-within-10-1"
+    assert record["question_id"] == "add-within-10-medium"
     assert record["question_stem"] == "3 + 4 = ?"
     assert record["knowledge_point"] == {"id": "add-within-10", "name": "10以内加法"}
+    assert record["difficulty"] == "medium"
     assert record["answer"] == "7"
     assert record["correct"] is True
     datetime.fromisoformat(record["answered_at"])

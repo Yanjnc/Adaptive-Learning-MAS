@@ -10,8 +10,9 @@ import json
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Self
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 
 class ConfigError(ValueError):
@@ -22,6 +23,19 @@ class AppConfig(BaseModel):
     """应用级集中配置。"""
 
     mastery_window_size: int = Field(gt=0, description="掌握度滑动窗口 N（最近 N 题）")
+    correct_streak_to_raise_difficulty: int = Field(ge=1, description="连续答对多少题升一档难度")
+    wrong_streak_to_lower_difficulty: int = Field(ge=1, description="连续答错多少题降一档难度")
+    mastery_threshold: float = Field(gt=0, le=1, description="掌握度达标阈值（0–1）")
+    neutral_prior_mastery: float = Field(
+        ge=0, lt=1, description="中性先验掌握度：没练过的知识点的起步掌握度"
+    )
+
+    @model_validator(mode="after")
+    def _neutral_prior_below_threshold(self) -> Self:
+        """中性先验必须低于达标阈值：否则新学习者一步没练就『全部达标』，无点可选。"""
+        if self.neutral_prior_mastery >= self.mastery_threshold:
+            raise ValueError("中性先验掌握度必须低于达标阈值")
+        return self
 
 
 def config_path() -> Path:

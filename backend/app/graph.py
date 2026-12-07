@@ -1,16 +1,17 @@
-"""知识图谱内容骨架：结构校验与固定顺序选点。
+"""知识图谱内容骨架：结构校验与路径规划选点。
 
 图谱以知识点为节点、先修依赖为边；解析时拒绝坏引用、成环、字段缺失，
-保证后续按拓扑固定顺序推进时每个知识点都有可讲的例题与可练的题。
+保证路径规划按掌握度选点时每个知识点都有可讲的例题与可练的题。
 """
 
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 
 from pydantic import BaseModel, ValidationError
 
-from app.models import KnowledgePoint, Question
+from app.models import Difficulty, KnowledgePoint, Question
 
 
 class ContentError(ValueError):
@@ -26,29 +27,35 @@ class Example(BaseModel):
 
 
 class PracticeQuestion(BaseModel):
-    """知识点下的练习题骨架（答案只在后端流转）。"""
+    """知识点下的练习题骨架：带难度档，答案只在后端流转。"""
 
     id: str
     stem: str
     answer: int
+    difficulty: Difficulty
 
 
 class KnowledgePointNode(BaseModel):
-    """图谱节点：一个知识点及其例题、练习题。"""
+    """图谱节点：一个知识点及其例题、各难度档的练习题。"""
 
     id: str
     name: str
     example: Example
     questions: list[PracticeQuestion]
 
-    def question_at(self, index: int) -> Question:
-        """按序号取该知识点的练习题；序号可循环，避免内容不够时越界。"""
-        practice = self.questions[index % len(self.questions)]
+    def question_at(self, difficulty: Difficulty, index: int) -> Question:
+        """按难度档取该知识点的练习题；序号在档内循环，避免内容不够时越界。
+
+        加载校验保证每一档都有题，所以这里总能取到。
+        """
+        of_tier = [question for question in self.questions if question.difficulty is difficulty]
+        practice = of_tier[index % len(of_tier)]
         return Question(
             id=practice.id,
             knowledge_point=KnowledgePoint(id=self.id, name=self.name),
             stem=practice.stem,
             answer=practice.answer,
+            difficulty=practice.difficulty,
         )
 
 
@@ -74,6 +81,8 @@ def parse_graph(data: object) -> KnowledgeGraph:
         raise ContentError(f"知识图谱字段缺失或不合法: {exc}") from exc
 
     ids = [point.id for point in graph.knowledge_points]
+    if not ids:
+        raise ContentError("知识图谱至少要有一个知识点")
     if len(set(ids)) != len(ids):
         raise ContentError("知识点 ID 重复")
 
@@ -87,6 +96,9 @@ def parse_graph(data: object) -> KnowledgeGraph:
     for point in graph.knowledge_points:
         if not point.questions:
             raise ContentError(f"知识点 {point.id} 没有练习题 questions")
+        for difficulty in Difficulty:
+            if not any(question.difficulty is difficulty for question in point.questions):
+                raise ContentError(f"知识点 {point.id} 缺少 {difficulty} 难度档的练习题")
 
     # 拓扑排序既给出固定推进顺序，又顺带检测环。
     knowledge_point_order(graph)
@@ -118,11 +130,23 @@ def knowledge_point_order(graph: KnowledgeGraph) -> list[str]:
 
 
 def select_knowledge_point(
-    graph: KnowledgeGraph, completed: frozenset[str]
+    graph: KnowledgeGraph,
+    mastery: Mapping[str, float],
+    threshold: float,
 ) -> KnowledgePointNode | None:
-    """沿固定顺序取第一个尚未练完的知识点；全部练完返回 None。"""
+    """路径规划：在知识图谱上选下一个要练的知识点（spec 学习循环·规划）。
+
+    候选 = 先修全部达标（掌握度 ≥ 阈值）且自身未达标的知识点；按拓扑序取
+    第一个——同层多个未达标点按内容顺序确定性选点，孤立节点没有先修、
+    随时可选。掌握度缺失按未达标处理；全部达标返回 None。
+    """
     by_id: dict[str, KnowledgePointNode] = {point.id: point for point in graph.knowledge_points}
+    mastered = {point_id for point_id, value in mastery.items() if value >= threshold}
+    prerequisites: dict[str, set[str]] = {point.id: set() for point in graph.knowledge_points}
+    for edge in graph.edges:
+        prerequisites[edge.target].add(edge.source)
+
     for point_id in knowledge_point_order(graph):
-        if point_id not in completed:
+        if point_id not in mastered and prerequisites[point_id] <= mastered:
             return by_id[point_id]
     return None

@@ -1,60 +1,65 @@
-"""学情分析（MVP）：按滑动窗口正确率更新并记录各知识点的掌握度。
+"""学情分析（MVP）：依据答题记录估计各知识点的掌握度。
 
-每次作答后，取该学习者在某知识点上的对错序列，用最近 N 题（N 来自集中配置）
-的正确率作为掌握度落库；这里只记录与展示，消费方（自适应选点）留待 04。
-正赛升级为 ELO + 遗忘曲线时，替换本模块的算法即可。
+掌握度 = 该知识点最近 N 题的正确率（算法见 sliding_window，N 来自集中配置）。
+这里只做估计，不单独落库：答题记录是唯一的事实来源，每次诊断都从记录重算。
+估计结果供路径规划选点与进度视图展示。正赛升级为 ELO + 遗忘曲线时，替换本
+模块的算法即可。
 """
 
 from __future__ import annotations
 
-from contextlib import closing
-from datetime import UTC, datetime
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
-from app.config import load_config
-from app.db import connect, ensure_schema
-from app.records import correct_flags_for
+from app.config import AppConfig
+from app.models import AnswerRecord
 from app.sliding_window import sliding_window_mastery
 
 
-def update_mastery(learner_id: str, knowledge_point_id: str) -> None:
-    """作答后更新该知识点掌握度；还没有作答记录时不写无据的估计。"""
-    ensure_schema()
-    mastery = sliding_window_mastery(
-        correct_flags_for(learner_id, knowledge_point_id),
-        window_size=load_config().mastery_window_size,
-    )
-    if mastery is None:
-        return
+@dataclass(frozen=True)
+class MasteryProfile:
+    """学情分析的输出：诊断阶段得出的各知识点掌握度。"""
 
-    with closing(connect()) as connection, connection:
-        connection.execute(
-            """
-            INSERT INTO knowledge_point_mastery
-                (learner_id, knowledge_point_id, mastery, updated_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(learner_id, knowledge_point_id) DO UPDATE SET
-                mastery = excluded.mastery,
-                updated_at = excluded.updated_at
-            """,
-            (
-                learner_id,
-                knowledge_point_id,
-                mastery,
-                datetime.now(UTC).isoformat(),
-            ),
+    answers: dict[str, list[AnswerRecord]]
+    """各知识点的答题记录，按作答先后；没练过的知识点不在其中。"""
+
+    mastery: dict[str, float]
+    """有作答的知识点 → 最近 N 题的正确率；供进度视图展示。"""
+
+    estimates: dict[str, float]
+    """每个知识点 → 供路径规划选点的掌握度估计。"""
+
+    def answers_for(self, point_id: str) -> list[AnswerRecord]:
+        """某知识点的答题记录，按作答先后；没练过就是空列表。"""
+        return self.answers.get(point_id, [])
+
+    def correctness(self, point_id: str) -> list[bool]:
+        """某知识点的对错序列，供难度档推演。"""
+        return [record.correct for record in self.answers_for(point_id)]
+
+
+def analyse(
+    records: Sequence[AnswerRecord], knowledge_point_ids: Iterable[str], config: AppConfig
+) -> MasteryProfile:
+    """诊断：把学习者的答题记录折算成各知识点的掌握度。
+
+    滑动窗口要练满 N 题，正确率才作数：没练满的知识点按中性先验估计——配置
+    保证先验低于达标阈值，不至于答对一题就被判为已掌握。
+    """
+    answers: dict[str, list[AnswerRecord]] = {}
+    for record in records:
+        answers.setdefault(record.knowledge_point.id, []).append(record)
+
+    mastery: dict[str, float] = {}
+    for point_id, point_answers in answers.items():
+        window = sliding_window_mastery(
+            [record.correct for record in point_answers], config.mastery_window_size
         )
+        if window is not None:
+            mastery[point_id] = window
 
-
-def mastery_for_learner(learner_id: str) -> dict[str, float]:
-    """已记录的各知识点掌握度；没练过的知识点不在其中，展示层按无数据处理。"""
-    ensure_schema()
-    with closing(connect()) as connection:
-        rows = connection.execute(
-            """
-            SELECT knowledge_point_id, mastery FROM knowledge_point_mastery
-            WHERE learner_id = ?
-            """,
-            (learner_id,),
-        ).fetchall()
-
-    return {row["knowledge_point_id"]: row["mastery"] for row in rows}
+    estimates: dict[str, float] = {}
+    for point_id in knowledge_point_ids:
+        enough_evidence = len(answers.get(point_id, [])) >= config.mastery_window_size
+        estimates[point_id] = mastery[point_id] if enough_evidence else config.neutral_prior_mastery
+    return MasteryProfile(answers=answers, mastery=mastery, estimates=estimates)

@@ -12,7 +12,10 @@ interface Question {
   id: string
   knowledge_point: KnowledgePoint
   stem: string
+  difficulty: Difficulty
 }
+
+type Difficulty = 'low' | 'medium' | 'high'
 
 interface Feedback {
   correct: boolean
@@ -26,12 +29,16 @@ interface MasteryEntry {
 
 interface Progress {
   knowledge_point: KnowledgePoint
-  position: number
+  mastered_points: number
   total_points: number
-  answered_at_current: number
-  questions_per_point: number
   completed: boolean
   mastery: MasteryEntry[]
+}
+
+const difficultyLabels: Record<Difficulty, string> = {
+  low: '低',
+  medium: '中',
+  high: '高',
 }
 
 const learnerId = getLearnerId()
@@ -43,11 +50,15 @@ const error = ref('')
 const progressError = ref('')
 const feedbackTitle = computed(() => (feedback.value?.correct ? '答对啦！' : '再想想看'))
 const feedbackType = computed(() => (feedback.value?.correct ? 'success' : 'warning'))
+const difficultyText = computed(() => {
+  if (question.value === null) return ''
+  return `难度：${difficultyLabels[question.value.difficulty]}`
+})
 const positionText = computed(() => {
   if (progress.value === null) return ''
   if (progress.value.completed) return '全部知识点都练完啦'
   const point = progress.value.knowledge_point
-  return `正在学：${point.name}（第 ${progress.value.position + 1} / ${progress.value.total_points} 个）`
+  return `正在学：${point.name}（已掌握 ${progress.value.mastered_points} / ${progress.value.total_points} 个）`
 })
 
 onMounted(async () => {
@@ -93,7 +104,9 @@ async function submitAnswer(): Promise<void> {
     })
     if (!response.ok) throw new Error(`提交失败（${response.status}）`)
     feedback.value = (await response.json()) as Feedback
-    await loadProgress() // 掌握度刚被更新，进度视图跟着刷新
+    answer.value = ''
+    // 掌握度与难度档刚被更新：取下一道题，进度视图跟着刷新。
+    await Promise.all([loadQuestion(), loadProgress()])
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '提交失败'
   }
@@ -111,7 +124,7 @@ function masteryPercent(mastery: number): number {
         <div class="header">
           <span>数学练习</span>
           <span v-if="question" class="knowledge-point">
-            {{ question.knowledge_point.name }}
+            {{ question.knowledge_point.name }} · {{ difficultyText }}
           </span>
         </div>
       </template>
