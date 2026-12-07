@@ -20,6 +20,7 @@ from app.main import create_app
 from app.models import Difficulty
 from app.providers import LLMTimeoutError
 from app.providers.fake import ScriptedProvider
+from app.question_generation import QuestionGenerationError
 
 HEADERS = {"X-Learner-Id": "learner-a"}
 VALID = json.dumps({"stem": "2 + 5 = ?", "answer": 7}, ensure_ascii=False)
@@ -123,3 +124,25 @@ def test_consecutive_fallback_questions_are_all_different(db_path: Path) -> None
 
     assert len(set(stems)) == 3
     assert len(provider.calls) == 9
+
+
+def test_degradation_failure_is_still_a_503_not_a_500(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """连降级都做不出题（内容配置异常）时回 503 与中文原因，不泄露成 500。
+
+    降级本身是最后一道防线，但它是程序化产物、理论上仍可能失败（例题结构
+    识别不了、池子为空）。这条守住「失败也失败得干净」的契约。
+    """
+    provider = ScriptedProvider([LLMTimeoutError("模拟超时")] * 3)
+
+    def _cannot_degrade(*_args: object, **_kwargs: object) -> None:
+        raise QuestionGenerationError("例题在 medium 档变形不出合法题")
+
+    monkeypatch.setattr("app.coordinator.fallback_draft", _cannot_degrade)
+
+    with TestClient(create_app(provider=provider)) as client:
+        response = client.get("/api/question", headers=HEADERS)
+
+    assert response.status_code == 503
+    assert "变形不出合法题" in response.json()["detail"]
