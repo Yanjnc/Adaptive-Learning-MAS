@@ -13,6 +13,14 @@ interface Question {
   knowledge_point: KnowledgePoint
   stem: string
   difficulty: Difficulty
+  /** 这道题是否出自降级路径（LLM 不可用时的例题变形）；true 时界面统一提示备用题。 */
+  degraded: boolean
+}
+
+interface Example {
+  knowledge_point: KnowledgePoint
+  stem: string
+  explanation: string
 }
 
 type Difficulty = 'low' | 'medium' | 'high'
@@ -51,13 +59,21 @@ const difficultyLabels: Record<Difficulty, string> = {
 }
 
 /**
- * 兜底提示的统一文案：讲解服务连不上时只出现这一句。
- * 工单 09 会统一各处降级提示的措辞，届时只改这里。
+ * 兜底提示的统一文案：出题降级与答疑降级共用一套呈现（同一处常量、同一套样式、
+ * 同一语气），只分别说清是哪一端暂时连不上。改动降级措辞只改这里。
  */
-const DEGRADED_NOTE = '讲解服务暂时连不上，先给你一条备用提示。'
+const DEGRADED_NOTES = {
+  question: 'AI 出题暂时连不上，先给你一道例题变式，练习照常继续。',
+  tutor: 'AI 讲解暂时连不上，先给你一条备用提示。',
+} as const
 
 const learnerId = getLearnerId()
 const question = ref<Question | null>(null)
+const example = ref<Example | null>(null)
+/** 例题只是练习前的辅助：取不到就安静提示，绝不挡住练习。 */
+const exampleMissing = ref(false)
+/** 已经取到例题的知识点：同一知识点不重复拉取，换点才重取。 */
+let examplePointId = ''
 const progress = ref<Progress | null>(null)
 const answer = ref('')
 const feedback = ref<Feedback | null>(null)
@@ -95,9 +111,33 @@ async function loadQuestion(): Promise<void> {
       headers: { 'X-Learner-Id': learnerId },
     })
     if (!response.ok) throw new Error(`加载题目失败（${response.status}）`)
-    question.value = (await response.json()) as Question
+    const loaded = (await response.json()) as Question
+    question.value = loaded
+    error.value = ''
+    // 题目换了知识点（答对推进/答错降档换点）例题要跟着换；同点只拉一次。
+    await loadExample(loaded.knowledge_point.id)
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '加载题目失败'
+  }
+}
+
+/** 取当前知识点的例题讲解；失败保持安静，不影响练习。 */
+async function loadExample(pointId: string): Promise<void> {
+  if (pointId === examplePointId) return
+  example.value = null
+  exampleMissing.value = false
+  try {
+    const response = await fetch('/api/example', {
+      headers: { 'X-Learner-Id': learnerId },
+    })
+    if (!response.ok) throw new Error(`加载例题失败（${response.status}）`)
+    const loaded = (await response.json()) as Example
+    // 请求途中可能已换点：只认仍在练的那个知识点的例题。
+    if (question.value?.knowledge_point.id !== pointId) return
+    example.value = loaded
+    examplePointId = pointId
+  } catch {
+    if (question.value?.knowledge_point.id === pointId) exampleMissing.value = true
   }
 }
 
@@ -197,6 +237,21 @@ function masteryPercent(mastery: number): number {
 
 <template>
   <main class="page">
+    <el-card v-if="example || exampleMissing" class="example-card">
+      <template #header>
+        <div class="header">
+          <span>练习前先看例题</span>
+          <span v-if="example" class="knowledge-point">{{ example.knowledge_point.name }}</span>
+        </div>
+      </template>
+
+      <template v-if="example">
+        <p class="example-stem">{{ example.stem }}</p>
+        <p class="example-explanation">{{ example.explanation }}</p>
+      </template>
+      <p v-else class="example-missing">例题暂时取不到，直接做下面的题吧。</p>
+    </el-card>
+
     <el-card class="practice">
       <template #header>
         <div class="header">
@@ -211,6 +266,7 @@ function masteryPercent(mastery: number): number {
       <p v-else-if="!question" class="loading">正在加载题目…</p>
 
       <template v-else-if="question">
+        <p v-if="question.degraded" class="degraded-note">{{ DEGRADED_NOTES.question }}</p>
         <p class="stem">{{ question.stem }}</p>
         <div class="answer-row">
           <el-input
@@ -240,7 +296,7 @@ function masteryPercent(mastery: number): number {
         </div>
       </template>
 
-      <p v-if="degradedVisible" class="degraded-note">{{ DEGRADED_NOTE }}</p>
+      <p v-if="degradedVisible" class="degraded-note">{{ DEGRADED_NOTES.tutor }}</p>
 
       <div ref="tutorLog" class="tutor-log">
         <p v-if="tutorMessages.length === 0" class="tutor-empty">
@@ -312,15 +368,35 @@ function masteryPercent(mastery: number): number {
   padding: 48px 16px;
 }
 
+.example-card,
 .practice,
 .tutor-card,
 .progress-card {
   width: min(560px, 100%);
 }
 
+.practice,
 .tutor-card,
 .progress-card {
   margin-top: 20px;
+}
+
+.example-stem {
+  font-size: 24px;
+  text-align: center;
+  margin: 8px 0 16px;
+}
+
+.example-explanation {
+  color: #606266;
+  line-height: 1.7;
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.example-missing {
+  color: #909399;
+  margin: 0;
 }
 
 .header {

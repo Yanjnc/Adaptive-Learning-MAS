@@ -31,13 +31,18 @@ class KnowledgePoint(BaseModel):
 
 
 class Question(BaseModel):
-    """练习题（含答案，只在后端流转）。"""
+    """练习题（含答案，只在后端流转）。
+
+    ``degraded`` 表示这道题出自降级路径（例题程序化变形），不是 LLM 生成；
+    它跟着出题位的缓存一起走，界面据此说明「这是备用题」，而非假装一切正常。
+    """
 
     id: str
     knowledge_point: KnowledgePoint
     stem: str
     answer: int
     difficulty: Difficulty
+    degraded: bool = False
 
     def is_correct(self, submitted: str) -> bool:
         """程序判分：作答是整数且与答案相等才算对；填不了的输入算错，不算服务器错误。"""

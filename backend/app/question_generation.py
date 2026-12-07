@@ -16,7 +16,8 @@ from app.providers import LLMOutputError, LLMProvider, LLMProviderError, LLMRequ
 from app.question_validation import QuestionInvalid, validate_question
 
 SYSTEM_PROMPT = (
-    "你是小学数学出题老师。请沿用给定例题的题型结构，按指定难度档生成一道变式题。"
+    "你是人教版小学数学出题老师。请沿用给定例题的题型结构，按指定难度档生成一道变式题。"
+    "术语与表述按人教版教材的口径（如「20以内进位加法」「十几减几」），"
     '只输出一个 JSON 对象，格式为 {"stem": "题面", "answer": 整数答案}，'
     "不要输出解释、单位或 Markdown。"
 )

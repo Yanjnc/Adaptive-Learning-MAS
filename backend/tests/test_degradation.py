@@ -126,6 +126,48 @@ def test_consecutive_fallback_questions_are_all_different(db_path: Path) -> None
     assert len(provider.calls) == 9
 
 
+def test_fallback_question_is_marked_degraded_over_http(db_path: Path) -> None:
+    """降级题在对外的题目里带 ``degraded=True``，界面才能如实说明这是备用题。"""
+    provider = ScriptedProvider([LLMTimeoutError("模拟超时")] * 3)
+
+    with TestClient(create_app(provider=provider)) as client:
+        question = client.get("/api/question", headers=HEADERS).json()
+
+    assert question["degraded"] is True
+
+
+def test_llm_question_is_not_marked_degraded(db_path: Path) -> None:
+    """LLM 正常出题标 ``degraded=False``：标错会让界面平白吓学习者一跳。"""
+    provider = ScriptedProvider([VALID])
+
+    with TestClient(create_app(provider=provider)) as client:
+        question = client.get("/api/question", headers=HEADERS).json()
+
+    assert question["stem"] == "2 + 5 = ?"
+    assert question["degraded"] is False
+
+
+def test_cached_fallback_stays_degraded_and_next_slot_clears_the_flag(db_path: Path) -> None:
+    """降级标记跟着缓存里的题走：同一出题位重复取仍是降级，下一位的 LLM 题不带标记。
+
+    与 ``test_fallback_is_cached_for_the_same_slot`` 互补：那条守缓存不重生成，
+    这条守「标记也一起被缓存」，否则刷新页面后备用题的说明会凭空消失。
+    """
+    provider = ScriptedProvider([LLMTimeoutError("模拟超时")] * 3 + [VALID])
+
+    with TestClient(create_app(provider=provider)) as client:
+        first = client.get("/api/question", headers=HEADERS).json()
+        again = client.get("/api/question", headers=HEADERS).json()
+        client.post(
+            "/api/answers", headers=HEADERS, json={"answer": str(solve_stem(first["stem"]))}
+        )
+        second = client.get("/api/question", headers=HEADERS).json()
+
+    assert first["degraded"] is True
+    assert again["degraded"] is True
+    assert second["degraded"] is False
+
+
 def test_degradation_failure_is_still_a_503_not_a_500(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

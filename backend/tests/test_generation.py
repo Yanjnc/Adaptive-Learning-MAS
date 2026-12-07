@@ -46,6 +46,7 @@ def test_generated_question_is_presented_and_snapshotted(db_path: Path) -> None:
             "knowledge_point": {"id": "add-within-10", "name": "10以内加法"},
             "stem": "2 + 5 = ?",
             "difficulty": "medium",
+            "degraded": False,
         }
         assert len(provider.calls) == 1
 
