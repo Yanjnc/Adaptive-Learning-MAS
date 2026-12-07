@@ -1,4 +1,4 @@
-"""出题智能体的 HTTP 行为：生成题进入练习流、坏输出重试、重试耗尽回 503。
+"""出题智能体的 HTTP 行为：生成题进入练习流、坏输出重试、重试耗尽降级为例题变形。
 
 LLM 调用全部由脚本化假 provider 驱动；在 provider 缝隙边界断言调用次数与
 提示内容，在 HTTP 缝隙断言学习者看到的题、反馈与落库快照。
@@ -12,9 +12,12 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from independent_answers import solve_stem
 
 from app.config import load_config
+from app.generated import get_generated
 from app.main import create_app
+from app.models import Difficulty
 from app.providers import LLMTimeoutError
 from app.providers.fake import ScriptedProvider
 from app.question_generation import SYSTEM_PROMPT
@@ -110,27 +113,30 @@ def test_provider_error_counts_as_a_failed_attempt(db_path: Path) -> None:
     assert len(provider.calls) == 2
 
 
-def test_exhausted_retries_return_503_with_chinese_detail(db_path: Path) -> None:
-    """连续失败到尝试上限：明确回 503 与中文原因，不落任何题或答题记录。"""
+def test_exhausted_retries_degrade_to_an_example_variant(db_path: Path) -> None:
+    """连续失败到尝试上限：降级为例题变形，学习者仍能拿到并答对一道合法题。"""
     provider = ScriptedProvider([WRONG_ANSWER, WRONG_ANSWER, WRONG_ANSWER])
 
     with TestClient(create_app(provider=provider)) as client:
         response = client.get("/api/question", headers=HEADERS)
-        records = client.get("/api/answers", headers=HEADERS).json()
+        assert response.status_code == 200
+        question = response.json()
+        assert question["stem"] != "2 + 3 = ?"
+        feedback = client.post(
+            "/api/answers", headers=HEADERS, json={"answer": str(solve_stem(question["stem"]))}
+        )
 
-    assert response.status_code == 503
-    detail = response.json()["detail"]
-    assert "连续 3 次" in detail
-    assert "出题失败" in detail
-    assert "不符" in detail
+    assert feedback.json() == {"correct": True}
     assert len(provider.calls) == 3
-    assert records == []
+    stored = get_generated("add-within-10", Difficulty.MEDIUM, 0)
+    assert stored is not None
+    assert stored.source == "fallback"
 
 
 def test_attempt_budget_comes_from_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db_path: Path
 ) -> None:
-    """尝试次数集中配置：配成 1 时坏输出只调用一次 provider 就回 503。"""
+    """尝试次数集中配置：配成 1 时坏输出只调用一次 provider 就降级。"""
     config = tmp_path / "config.json"
     config.write_text(
         json.dumps(
@@ -152,8 +158,12 @@ def test_attempt_budget_comes_from_config(
     with TestClient(create_app(provider=provider)) as client:
         response = client.get("/api/question", headers=HEADERS)
 
-    assert response.status_code == 503
+    assert response.status_code == 200
+    assert response.json()["stem"] != "2 + 3 = ?"
     assert len(provider.calls) == 1
+    stored = get_generated("add-within-10", Difficulty.MEDIUM, 0)
+    assert stored is not None
+    assert stored.source == "fallback"
 
 
 def test_generated_question_is_cached_per_slot_not_per_learner(db_path: Path) -> None:
@@ -179,16 +189,19 @@ def test_markdown_code_fence_is_tolerated(db_path: Path) -> None:
     assert response.json()["stem"] == "2 + 5 = ?"
 
 
-def test_missing_api_key_returns_503_instead_of_crashing(
+def test_missing_api_key_degrades_to_an_example_variant(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """没配 key 时不构造会发请求的 provider：取题回 503，应用照常启动。"""
+    """没配 key 时不构造会发请求的 provider：取题降级为例题变形，应用照常启动。"""
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
 
     with TestClient(create_app()) as client:
         response = client.get("/api/question", headers=HEADERS)
         graph = client.get("/api/knowledge-graph")
 
-    assert response.status_code == 503
-    assert "未配置 DEEPSEEK_API_KEY" in response.json()["detail"]
+    assert response.status_code == 200
+    assert response.json()["stem"] != "2 + 3 = ?"
     assert graph.status_code == 200
+    stored = get_generated("add-within-10", Difficulty.MEDIUM, 0)
+    assert stored is not None
+    assert stored.source == "fallback"
