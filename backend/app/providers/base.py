@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 
@@ -37,3 +38,16 @@ class LLMProvider(ABC):
     def complete(self, request: LLMRequest) -> str:
         """按提示生成文本；失败抛 LLMProviderError 子类，由调用方兜底。"""
         ...
+
+    def stream(self, request: LLMRequest) -> Iterator[str]:
+        """按分片生成文本；失败同样抛 LLMProviderError 子类。
+
+        默认实现退化为「一次 ``complete``，整段作为唯一分片」：不是真流式，
+        但语义与 ``complete`` 完全一致，所以任何已有实现（含测试里的假
+        provider）都不必改就能被流式调用方使用，降级路径也就天然覆盖到了。
+        能真流式的实现（``DeepSeekProvider``）覆盖本方法。
+
+        分片边界不保证落在标点上，也不保证一次一个字：调用方只能把它当
+        「可增量追加的文本片段」，不能假设分片本身是完整句子。
+        """
+        yield self.complete(request)

@@ -109,7 +109,7 @@ cd frontend && npm ci && npm run dev
 ## 演示动线（开题现场）
 
 1. 打开 <http://localhost:5173> —— 左侧栏：练习、学习分析、设置可用，任务/留言/登录注册标着「完整范围」占位；练习页从上到下：💡 例题讲解（没练过的知识点默认展开）、题目块与答题卡、📊 看板摘要，右栏是 Tutor 对话。
-2. 看例题讲解 → 在答题卡输入答案 → 提交。**答对**：绿色 callout「答对啦！」并换下一题；连续答对 2 题，题面「难度」标签从「中」升到「高」。**答错**：红色 callout「再想想看」+ 反馈详情（上一题题面 / 我的作答 / 知识点 / 档位），例题块自动收起，Tutor 自动出现引导语（模拟流式逐字显示，只提问、不给答案）。
+2. 看例题讲解 → 在答题卡输入答案 → 提交。**答对**：绿色 callout「答对啦！」并换下一题；连续答对 2 题，题面「难度」标签从「中」升到「高」。**答错**：红色 callout「再想想看」+ 反馈详情（上一题题面 / 我的作答 / 知识点 / 档位），例题块自动收起，Tutor 自动出现引导语（真流式：后端 SSE 逐片下发、界面边收边长，只提问、不给答案）。
 3. 在 Tutor 输入框追问「为什么要先凑十？」——得到针对屏幕上这道题的进一步引导；同一道题的对话会保留，换题才开新一段。
 4. 展开 📊 看板摘要：当前知识点掌握度与 80% 达标线；「学习分析」页看全部知识点的掌握度视图，「正在学」沿先修边前进。
 5. 刷新页面 —— 凭浏览器里的匿名 ID 回到同一进度，题目与对话不重来。
@@ -128,6 +128,7 @@ cd frontend && npm ci && npm run dev
 | GET | `/api/answers` | 本人的答题记录（题目快照、难度、对错、时间） |
 | GET | `/api/progress` | 当前在练的知识点、已掌握数、各点掌握度 |
 | POST | `/api/tutor` | 答疑；`message` 为空表示「我答错了，引导我」，`question_id` 指定答疑对象（缺省为当前题） |
+| POST | `/api/tutor/stream` | 同上，但走 SSE：`delta` 事件逐片下发正文，`done` 事件带最终正文与 `degraded`；客户端以 `done.text` 为准 |
 | GET | `/api/tutor` | 某道题上的答疑历史（刷新后回看），`?question_id=` 缺省为当前题 |
 
 响应模型见 `backend/app/schemas.py`。
@@ -146,14 +147,19 @@ SQLite 三张表（`backend/app/db.py`）：
 
 ```bash
 cd backend
-./.venv/Scripts/python.exe -m pytest -q                       # 207 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
+./.venv/Scripts/python.exe -m pytest -q                       # 227 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
 ./.venv/Scripts/python.exe -m mypy --strict app tests
 ./.venv/Scripts/python.exe -m ruff check .
 ./.venv/Scripts/python.exe -m ruff format --check .
 cd ../frontend && npm run build                               # vue-tsc 类型检查 + vite 构建
 ```
 
-测试口径（见 `.scratch/adaptive-math-tutor/spec.md` 的 Testing Decisions）：**主缝隙是 HTTP API 层**，断言学习者看到的题、反馈、进度与落库快照；LLM 由脚本化假 provider 驱动并可注入超时/坏输出，真实 DeepSeek 不进自动化测试。规格授权的两处辅助缝隙（滑动窗口**掌握度**、图谱选点）做函数级测试；校验门、例题变形、泄题判定、难度档另有纯函数测试——都是无 I/O 的确定性算法，边界用例在 HTTP 层构造代价过高（略超出规格点名的两处，属有意扩展）。
+测试口径（见 `.scratch/adaptive-math-tutor/spec.md` 的 Testing Decisions）：**主缝隙是 HTTP API 层**，断言学习者看到的题、反馈、进度与落库快照；LLM 由脚本化假 provider 驱动并可注入超时/坏输出，真实 DeepSeek 不进自动化测试。规格授权的两处辅助缝隙（滑动窗口**掌握度**、图谱选点）做函数级测试；校验门、例题变形、泄题判定、难度档另有纯函数测试——都是无 I/O 的确定性算法，边界用例在 HTTP 层构造代价过高（略超出规格点名的两处，属有意扩展）。流式答疑在 HTTP 缝隙断言**事件序列**（`delta` 拼起来等于 `done` 正文、降级与泄题截断路径），真实首片时机交给人工冒烟：
+
+```bash
+cd backend
+DEEPSEEK_API_KEY=sk-... ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream.py   # 量首片延迟，预算 2s
+```
 
 ## 已知限制（如实说明）
 
@@ -164,8 +170,9 @@ cd ../frontend && npm run build                               # vue-tsc 类型�
 - **调参偏紧**：窗口 3 / 阈值 0.8 / 连对 2 升档 ⇒ 掌握一个知识点要连对 3 题且含一道高档题；演示前可按需放宽 `config.json`。
 - **单机单实例**：SQLite、无部署/并发优化/移动端适配；这是演示范围明确排除的。
 - **前端无独立「问问 Tutor」按钮**：靠输入框 + 答错自动触发满足验收；换学习者在设置页「清空本地数据」，刷新后获得新匿名 ID。
-- **Tutor 流式是前端模拟**：回复完整生成后由前端逐字显示（spec 决策 13 的第一步），真正的 SSE 流式由 issue #4 落地。
-- **右栏 Tutor 默认显示当前题的对话**：答错后会切到刚答错的那道题（带「正在讲上一题」标注），答对或刷新页面回到当前题；决策 14 的「更早对话按题收起」把手仍未做，#4 改真 SSE 时一并补。
+- **Tutor 流式是「分片 + 收尾校准」**：`POST /api/tutor/stream` 用 SSE 逐片下发（DeepSeek `stream=true` 透传），前端边收边追加；泄题护栏逐片复查前缀，命中就停止下发、把整段换成兜底提示，客户端以 `done.text` 覆盖已收到的分片。所以学习者可能先看到半句话再被换掉，但答案数字本身不会流出去。
+- **流式回复不落半句**：学习者中途关页面（客户端断流）时这条回复不落库——宁可没有，也不把截断的讲解留在历史里；刷新后可以重新提问。
+- **右栏 Tutor 默认显示当前题的对话**：答错后会切到刚答错的那道题（带「正在讲上一题」标注），答对或刷新页面回到当前题；同一道题上默认只留最近一轮，更早的消息用「展开更早的 N 条对话」按题展开。
 - **答题记录里没有 `question_id` 的唯一约束**：重复提交靠「题已翻页」的 409 拦住（同一道题第二次提交必然翻页），不是数据库层去重。
 - **口径调整只对真实 provider 有意义**：提示词已要求按人教版术语（如「进位」「退位」「凑十法」）表述，实际效果需用真实 key 人工冒烟，自动化测试只验证提示结构与降级契约。
 
@@ -189,7 +196,7 @@ backend/
   tests/                    HTTP 缝隙测试 + 假 provider
 frontend/
   src/App.vue               壳：可收起侧栏 + 顶栏三档字号；任务/留言/登录注册占位页
-  src/views/                PracticeView 练习页（块模型 + Tutor 模拟流式）、AnalyticsView 学习分析、SettingsView 设置
+  src/views/                PracticeView 练习页（块模型 + Tutor 真流式）、AnalyticsView 学习分析、SettingsView 设置
   src/styles.css            Notion 令牌与基础件（块 / callout / 按钮 / 输入 / 条形）
   src/fontScale.ts          三档字号（html[data-fs] + localStorage）
   src/learner.ts            匿名学习者 ID（localStorage）
@@ -224,8 +231,8 @@ start-dev.sh                一键起前后端
 | 5 | 拿到围绕例题的变式题 | ✅（LLM 或降级变形） | `question_generation` / `question_fallback` |
 | 6 | 难度随表现升降 | ✅ | `difficulty.difficulty_after`（连对 2 升、答错 1 降） |
 | 7 | 提交后立即知道对错 | ✅ | `POST /api/answers` |
-| 8 | 答错时 Tutor 引导 | ✅ | 答错自动 `POST /api/tutor`，引导优先 + 泄题判定 |
-| 9 | 向 Tutor 追问 | ✅ | `POST /api/tutor` + 按题归属的历史 |
+| 8 | 答错时 Tutor 引导 | ✅ | 答错自动 `POST /api/tutor/stream`，真流式下发 + 逐片泄题判定 |
+| 9 | 向 Tutor 追问 | ✅ | `POST /api/tutor/stream` + 按题归属的历史 |
 | 10 | 看到各知识点掌握度 | ✅ | `/api/progress` + `PracticeView` 看板摘要、`AnalyticsView` 掌握度视图 |
 | 11 | 中断后回来接着练 | ✅ | 状态全由答题记录推演，匿名 ID 续上 |
 | 12 | 贴合人教版教材表述 | ⚠️ 提示词已要求人教版术语与口径；真实效果依赖真实 provider，需有 key 人工冒烟 | `question_generation.SYSTEM_PROMPT`、`tutor.SYSTEM_PROMPT` |

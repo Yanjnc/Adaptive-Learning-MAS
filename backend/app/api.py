@@ -1,12 +1,20 @@
 """学习循环端点：图谱内容、例题、取题、作答、进度与答题记录。
 
 端点只做 HTTP 适配；学习循环（诊断→规划→练习）由协调者编排。
+答疑有两条路：``POST /api/tutor`` 一次回全文，``POST /api/tutor/stream`` 走
+SSE 逐片回（#4）；两者共用同一套规则与降级契约。
 """
 
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+
 from fastapi import APIRouter, Header, HTTPException
+from fastapi.responses import StreamingResponse
 
 from app.content import load_knowledge_graph
-from app.coordinator import Coordinator, QuestionMoved, UnknownQuestion
+from app.coordinator import Coordinator, QuestionMoved, TutorExchange, UnknownQuestion
 from app.records import records_for_learner
 from app.schemas import (
     AnswerIn,
@@ -115,6 +123,50 @@ def build_router(coordinator: Coordinator) -> APIRouter:
             raise HTTPException(status_code=404, detail="找不到这道题") from unknown
         return TutorReplyOut.from_exchange(exchange)
 
+    @router.post("/tutor/stream")
+    def ask_tutor_stream(
+        request: TutorAskIn,
+        learner_id: str = Header(alias="X-Learner-Id"),
+    ) -> StreamingResponse:
+        """答疑（SSE）：首片一到就下发，学习者不必等整段生成完。
+
+        请求体与 ``POST /api/tutor`` 完全一致，区别只在响应：``text/event-stream``，
+        两种事件——``delta`` 带增量文本，``done`` 带这次答疑的最终正文与
+        ``degraded``。客户端应以 ``done.text`` 为准：中途泄题会被截断并换成兜底
+        提示，此前收到的 ``delta`` 需要整体丢弃。
+
+        降级契约与非流式一致：provider 故障、回复为空、泄题都照常回 200 + 兜底
+        提示（``degraded=true``），答疑绝不把学习者挡在错误码前面。题目不存在
+        仍在响应头之前回 404，不会先开一条流再在里面报错。
+        """
+        try:
+            stream = coordinator.stream_tutor(learner_id, request.message, request.question_id)
+        except UnknownQuestion as unknown:
+            raise HTTPException(status_code=404, detail="找不到这道题") from unknown
+
+        def events() -> Iterator[str]:
+            while True:
+                try:
+                    chunk = next(stream)
+                except StopIteration as stop:
+                    exchange: TutorExchange = stop.value
+                    yield _sse(
+                        "done",
+                        {"text": exchange.reply, "degraded": exchange.degraded},
+                    )
+                    return
+                yield _sse("delta", {"text": chunk})
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                # 反代（nginx 一类）默认会缓冲响应体，缓冲会把流式变成一次性下发。
+                "X-Accel-Buffering": "no",
+            },
+        )
+
     @router.get("/tutor", response_model=list[TutorMessageOut])
     def get_tutor_history(
         learner_id: str = Header(alias="X-Learner-Id"),
@@ -128,3 +180,12 @@ def build_router(coordinator: Coordinator) -> APIRouter:
         return [TutorMessageOut.from_message(message) for message in messages]
 
     return router
+
+
+def _sse(event: str, payload: dict[str, object]) -> str:
+    """一条 SSE 事件：``event:`` 分类型，``data:`` 是单行 JSON。
+
+    正文里的换行由 JSON 转义掉，一条事件因此永远只占一行 ``data``——SSE 的
+    多行 data 会被规范拼回带换行的字符串，白白给客户端添一层解析。
+    """
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
