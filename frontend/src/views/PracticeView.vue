@@ -416,7 +416,8 @@ async function scrollTutorToBottom(): Promise<void> {
           <div class="blk-body">
             <template v-if="currentMastery !== null">
               当前知识点掌握度 <b>{{ masteryPercent(currentMastery) }}%</b>（达标线 {{ masteryPercent(MASTERY_THRESHOLD) }}%）
-              <div class="summary-bar"><i :style="{ width: masteryPercent(currentMastery) + '%' }"></i><span class="mark"></span></div>
+              <!-- 必须带 .bar 基类：轨道高度、填充与达标线竖线的样式都挂在 .bar 上，只写 .summary-bar 会得到一条 0 高的空 div。 -->
+              <div class="bar summary-bar"><i :style="{ width: masteryPercent(currentMastery) + '%' }"></i><span class="mark"></span></div>
               <button class="link-btn" type="button" @click="emit('navigate', 'analytics')">查看学习分析 →</button>
             </template>
             <p v-else class="dim">这个知识点还没练出掌握度。</p>
