@@ -202,8 +202,9 @@ start-dev.sh                一键起前后端
 - [`docs/adr/0001-handwritten-agent-orchestration.md`](docs/adr/0001-handwritten-agent-orchestration.md)：为什么手写编排、为什么 provider 要解耦
 - [`docs/adr/0002-remove-element-plus-handwritten-ui.md`](docs/adr/0002-remove-element-plus-handwritten-ui.md)：为什么移除 Element Plus、UI 组件全部手写
 - [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)、[`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)、[`docs/agents/domain.md`](docs/agents/domain.md)：agent 协作与工单约定
-- `AGENTS.md`：仓库级协作约定
-- `.scratch/adaptive-math-tutor/spec.md` 与 `.scratch/adaptive-math-tutor/issues/01…14-*.md`：规格与工单（本地设计材料，未纳入版本库）
+- `AGENTS.md`：仓库级协作约定（工单走 GitHub Issues）
+- GitHub Issues（https://github.com/Yanjnc/Adaptive-Learning-MAS/issues）：后续工单的权威载体，认领与关单约定见 `AGENTS.md`
+- `.scratch/adaptive-math-tutor/spec.md`：规格（v2.0，已纳入版本库）；`.scratch/adaptive-math-tutor/issues/01…15-*.md`：本地工单历史档案（01–09 `resolved`，10–15 `needs-triage`；已冻结，不再新增）
 
 ## 演示范围规格验收对照
 
