@@ -1,6 +1,7 @@
 /* 设计令牌（Notion 风格）与全局基础样式。
 
-   与已评审原型 frontend/prototype/notion-ui.html 同源（issue #3 的视觉基准）。
+   令牌与块状基础件按 issue #3 评审时定下的 Notion 风格实现；当时的对照原型
+   （frontend/prototype/notion-ui.html，未入库）已随该票收尾删除。
    儿童直接阅读面（题面/例题/反馈/Tutor 对话）跟随 --kid；三档字号经
    html[data-fs] 切换并记在 localStorage，层级靠对比而非全局放大（spec 实现决策 14）。 */
 
