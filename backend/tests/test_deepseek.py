@@ -31,9 +31,7 @@ def test_deepseek_sends_prompt_and_returns_generated_text() -> None:
         seen.append(request)
         return _ok_response(request)
 
-    provider: LLMProvider = DeepSeekProvider(
-        "test-key", transport=httpx2.MockTransport(handler)
-    )
+    provider: LLMProvider = DeepSeekProvider("test-key", transport=httpx2.MockTransport(handler))
 
     assert provider.complete(_REQUEST) == "8 - 5 = ?"
     request = seen[0]
@@ -56,9 +54,7 @@ def test_deepseek_applies_configured_timeout() -> None:
         seen.append(request)
         return _ok_response(request)
 
-    provider = DeepSeekProvider(
-        "test-key", timeout=7.5, transport=httpx2.MockTransport(handler)
-    )
+    provider = DeepSeekProvider("test-key", timeout=7.5, transport=httpx2.MockTransport(handler))
 
     provider.complete(_REQUEST)
 

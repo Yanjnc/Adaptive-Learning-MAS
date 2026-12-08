@@ -24,9 +24,7 @@ def test_timeout_is_retried_and_then_succeeds() -> None:
 
 def test_exhausted_retries_raise_the_last_structured_error() -> None:
     """重试耗尽后把最后一次结构化异常交给调用方兜底，不吞不包装。"""
-    fake = ScriptedProvider(
-        [LLMTimeoutError("第一次超时"), LLMTimeoutError("第二次超时")]
-    )
+    fake = ScriptedProvider([LLMTimeoutError("第一次超时"), LLMTimeoutError("第二次超时")])
     provider = RetryingProvider(fake, max_attempts=2)
 
     with pytest.raises(LLMTimeoutError, match="第二次超时"):
