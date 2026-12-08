@@ -188,20 +188,12 @@ class Coordinator:
         history = messages_for(learner_id, question.id)
         text = (message or "").strip()
 
-        if not text and history and history[-1].role == "tutor":
-            last = history[-1]
-            return TutorExchange(reply=last.text, degraded=last.degraded)
-
-        if text:
-            save_message(
-                TutorMessage(
-                    learner_id=learner_id,
-                    question_id=question.id,
-                    knowledge_point_id=point.id,
-                    role="learner",
-                    text=text,
-                )
-            )
+        if not text:
+            replay = self._replay_last_reply(history)
+            if replay is not None:
+                return replay
+        else:
+            self._save_learner_message(learner_id, point, question, text)
 
         try:
             reply = Tutor(self._provider).reply(point, question, history, text)
@@ -210,17 +202,7 @@ class Coordinator:
         else:
             reply_text, degraded = reply.text, reply.degraded
 
-        stored = save_message(
-            TutorMessage(
-                learner_id=learner_id,
-                question_id=question.id,
-                knowledge_point_id=point.id,
-                role="tutor",
-                text=reply_text,
-                degraded=degraded,
-            )
-        )
-        return TutorExchange(reply=stored.text, degraded=stored.degraded)
+        return self._save_tutor_message(learner_id, point, question, reply_text, degraded)
 
     def stream_tutor(
         self, learner_id: str, message: str | None, question_id: str | None = None
@@ -253,24 +235,16 @@ class Coordinator:
     ) -> Generator[str, None, TutorExchange]:
         """流式答疑的生成器本体：分片照发，收尾落库，降级换成兜底提示。
 
-        ``message`` 为空且最后一条已是 Tutor 回复时，把那条回复原样再放一遍、
+        ``text`` 为空且最后一条已是 Tutor 回复时，把那条回复原样再放一遍、
         不调 provider——与 ``ask_tutor`` 的幂等一致，刷新页面不会重复生成。
         """
-        if not text and history and history[-1].role == "tutor":
-            last = history[-1]
-            yield last.text
-            return TutorExchange(reply=last.text, degraded=last.degraded)
-
-        if text:
-            save_message(
-                TutorMessage(
-                    learner_id=learner_id,
-                    question_id=question.id,
-                    knowledge_point_id=point.id,
-                    role="learner",
-                    text=text,
-                )
-            )
+        if not text:
+            replay = self._replay_last_reply(history)
+            if replay is not None:
+                yield replay.reply
+                return replay
+        else:
+            self._save_learner_message(learner_id, point, question, text)
 
         chunks: list[str] = []
         degraded = False
@@ -286,13 +260,49 @@ class Coordinator:
             chunks = [fallback_hint(point.example.stem, question.stem)]
             yield chunks[0]
 
+        return self._save_tutor_message(learner_id, point, question, "".join(chunks), degraded)
+
+    def _replay_last_reply(self, history: list[TutorMessage]) -> TutorExchange | None:
+        """空消息进来时的幂等：最后一条已是 Tutor 回复就原样返回它，不调 provider。
+
+        答错后前端会自动请一次引导，界面刷新、连点都可能再触发一次；没有这道
+        闸，每次都会重新生成一段话，历史里就会堆出好几条自动提示。
+        """
+        if history and history[-1].role == "tutor":
+            last = history[-1]
+            return TutorExchange(reply=last.text, degraded=last.degraded)
+        return None
+
+    def _save_learner_message(
+        self, learner_id: str, point: KnowledgePointNode, question: Question, text: str
+    ) -> None:
+        """把学习者这句话按（学习者, 题目）落库：空消息是自动引导，不落。"""
+        save_message(
+            TutorMessage(
+                learner_id=learner_id,
+                question_id=question.id,
+                knowledge_point_id=point.id,
+                role="learner",
+                text=text,
+            )
+        )
+
+    def _save_tutor_message(
+        self,
+        learner_id: str,
+        point: KnowledgePointNode,
+        question: Question,
+        text: str,
+        degraded: bool,
+    ) -> TutorExchange:
+        """落库 Tutor 的这句回复并返回对外结果；流式与非流式共用一条落库路径。"""
         stored = save_message(
             TutorMessage(
                 learner_id=learner_id,
                 question_id=question.id,
                 knowledge_point_id=point.id,
                 role="tutor",
-                text="".join(chunks),
+                text=text,
                 degraded=degraded,
             )
         )

@@ -324,11 +324,10 @@ async function askTutor(message: string): Promise<void> {
   tutorAbort = controller
   streaming.value = true
   // 学习者的话先上屏：流式期间也要看得见自己问了什么（历史收尾时会被库里的那条替换）。
+  let optimistic: TutorMessage | null = null
   if (text !== '') {
-    tutorMessages.value = [
-      ...tutorMessages.value,
-      { role: 'learner', text, degraded: false, created_at: '' },
-    ]
+    optimistic = { role: 'learner', text, degraded: false, created_at: new Date().toISOString() }
+    tutorMessages.value = [...tutorMessages.value, optimistic]
   }
   try {
     const result = await streamTutorReply(
@@ -348,6 +347,10 @@ async function askTutor(message: string): Promise<void> {
   } catch (caught) {
     // 自己主动掐掉的（换题、重拉历史、离开页面）不算失败，别弹红字。
     if (caught instanceof DOMException && caught.name === 'AbortError') return
+    // 这一问没送达：把乐观上屏的那条撤掉，别让界面留着一条库里没有的话。
+    if (optimistic !== null) {
+      tutorMessages.value = tutorMessages.value.filter((entry) => entry !== optimistic)
+    }
     // 题目找不到了（换了库或 ID 失效）：说清原因，别让它冒充成一次普通的提问失败。
     if (caught instanceof TutorStreamError && caught.status === 404) {
       tutorError.value = '这道题已经找不到了，刷新页面就能继续就当前题提问。'

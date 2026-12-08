@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from app.graph import KnowledgePointNode
 from app.models import Question
 from app.providers import LLMProvider, LLMProviderError, LLMRequest
-from app.tutor_guidance import reveals_answer
+from app.tutor_guidance import pending_reveal_chars, reveals_answer
 from app.tutor_messages import TutorMessage
 
 SYSTEM_PROMPT = (
@@ -92,15 +92,18 @@ class Tutor:
         """流式给出引导回复：逐片产出，泄题护栏逐片复查（#4）。
 
         提示与红线跟 ``reply`` 完全同一套，差别只在时机：每收一片先判一次，
-        命中就停止产出并抛 ``TutorLeak``——命中那一片（通常正是含答案数字的
-        那一片）不会发出去，学习者看到的是被截断的前半句，随后由调用方换成
-        兜底提示。护栏因此从「整段判一次」变成「前缀判多次」，判据不变，
-        所以不会比非流式更容易误杀。
+        命中就停止产出并抛 ``TutorLeak``。判据是**整段已收到的文本**（不是
+        单片），所以和一次性判整段等价。
+
+        比非流式多一道「提前量」：末尾正在报出的那截（「答案是 1」这类）先
+        压住不发，等下一个字符到了再定。否则答案 15 会先吐出「答案是 1」——
+        数字虽不完整，误导已经发生。压住的内容最后仍要过同一道判据。
 
         provider 故障抛 ``TutorError``；一片内容都没有同样算失败。
         """
         request = build_request(point, question, history, message)
         seen = ""
+        pending = ""
         try:
             for chunk in self._provider.stream(request):
                 if not chunk:
@@ -112,12 +115,19 @@ class Tutor:
                 seen += chunk
                 if reveals_answer(seen, question.answer):
                     raise TutorLeak(f"流式回复泄题：{seen}")
-                yield chunk
+                pending += chunk
+                hold = pending_reveal_chars(pending)
+                if len(pending) > hold:
+                    yield pending[: len(pending) - hold]
+                    pending = pending[len(pending) - hold :]
         except LLMProviderError as exc:
             raise TutorError(f"答疑调用失败: {exc}") from exc
 
         if not seen.strip():
             raise TutorError("答疑回复为空")
+        # 收尾：被压住的那截已经过 ``seen`` 的判定，照常发出去。
+        if pending:
+            yield pending
 
 
 def fallback_hint(example_stem: str, question_stem: str) -> str:

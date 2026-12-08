@@ -57,8 +57,32 @@ _REVEAL = re.compile(
     r"(\d+)"
 )
 
+# 同上，但允许数字还没收完（``\d*``）且锚在文本末尾：流式下用来找「正在报数」的尾巴。
+_REVEAL_TAIL = re.compile(
+    r"(?:答案|正确答案|结果|得数|最终答案|就是|等于)"
+    r"(?:是|就是|为|＝|=|：|:)?"
+    r"[\s,.!?、:：=＝…\-—]*"
+    r"\d*$"
+)
+
 
 def reveals_answer(reply: str, answer: int) -> bool:
     """回复是否明说了最终答案；只看明说句式，不看裸数字（见模块文档的例子表）。"""
     normalized = reply.translate(_FULL_WIDTH)
     return any(int(number) == answer for number in _REVEAL.findall(normalized))
+
+
+def pending_reveal_chars(reply: str) -> int:
+    """回复末尾「正在报数」的那一截有几个字符（没有则 0）；流式专用。
+
+    判据本身看的是完整数字，但流式下数字是一位一位到的：答案 15 时，
+    「答案是 1」已经足以误导，而且它跟「答案是 15」前缀相同——按数字判
+    只能等 5 到了才发现，那时 1 早就发出去了。所以在下一个非数字字符到
+    来之前，这一截（从「答案」起算，含数字）先压住不下发。
+
+    它只是判据的提前量，不改变判据：压住的内容最后仍要过
+    ``reveals_answer`` 那一关。
+    """
+    normalized = reply.translate(_FULL_WIDTH)
+    match = _REVEAL_TAIL.search(normalized)
+    return len(match.group(0)) if match else 0

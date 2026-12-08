@@ -14,14 +14,18 @@ from pathlib import Path
 from typing import Any
 
 import httpx2
+import pytest
 from conftest import Learner
 from fake_questions import ReferenceVariantProvider
 from fastapi.testclient import TestClient
 from independent_answers import solve_stem
 
+from app.content import load_knowledge_graph
 from app.main import create_app
+from app.models import Difficulty, KnowledgePoint, Question
 from app.providers import LLMProvider, LLMRequest, LLMTimeoutError
 from app.providers.fake import ScriptedProvider
+from app.tutor import Tutor, TutorLeak
 
 HEADERS = {"X-Learner-Id": "learner-a"}
 QUESTION = json.dumps({"stem": "2 + 5 = ?", "answer": 7}, ensure_ascii=False)
@@ -85,6 +89,18 @@ class _HalfwayFailureProvider(LLMProvider):
         raise LLMTimeoutError("模拟中途断流")
 
 
+class _DigitByDigitLeakProvider(LLMProvider):
+    """答案是一位一位吐出来的：15 会先出现「答案是 1」这一截。"""
+
+    def complete(self, request: LLMRequest) -> str:
+        raise AssertionError("这个假 provider 只用来驱动流式路径")
+
+    def stream(self, request: LLMRequest) -> Iterator[str]:
+        yield "这道题很简单，答案"
+        yield "是 1"
+        yield "5。"
+
+
 def test_reply_arrives_as_several_deltas_plus_a_final_done(db_path: Path) -> None:
     """答疑按分片下发，最后一片是 done；落库的正文与 done 一致。"""
     provider = ScriptedProvider([QUESTION, GUIDANCE], chunk_size=4)
@@ -122,6 +138,34 @@ def test_answer_never_reaches_the_learner_mid_stream(db_path: Path) -> None:
     assert _done(events) == {"text": FALLBACK_HINT, "degraded": True}
     assert history[-1]["text"] == FALLBACK_HINT
     assert history[-1]["degraded"] is True
+
+
+def test_multi_digit_answer_never_leaks_digit_by_digit() -> None:
+    """答案是 15、模型一位一位报：先到的「答案是 1」这一截也不许发出去。
+
+    只按完整数字判是不够的——15 被拆成「1」+「5」时，等到 5 到了才拦，
+    学习者早就看见了「答案是 1」。所以末尾正在报数的那一截要压住。
+
+    这条在 Tutor 缝隙测：HTTP 缝隙的第一个知识点只出 10 以内加法，造不出
+    两位数答案；而这里要验的正是「数字被拆开」这个纯文本行为。
+    """
+    graph = load_knowledge_graph()
+    point = graph.knowledge_points[0]
+    question = Question(
+        id="gen:probe:medium:0",
+        knowledge_point=KnowledgePoint(id=point.id, name=point.name),
+        stem="9 + 6 = ?",
+        answer=15,
+        difficulty=Difficulty.MEDIUM,
+    )
+    tutor = Tutor(_DigitByDigitLeakProvider())
+
+    emitted: list[str] = []
+    with pytest.raises(TutorLeak):
+        for chunk in tutor.stream(point, question, [], "答案是几"):
+            emitted.append(chunk)
+
+    assert "".join(emitted) == "这道题很简单，"  # 「答案是 1」被压住，随后的 5 触发拦截
 
 
 def test_provider_failure_degrades_to_the_fallback_hint(db_path: Path) -> None:

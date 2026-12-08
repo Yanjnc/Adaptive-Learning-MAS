@@ -158,7 +158,10 @@ cd ../frontend && npm run build                               # vue-tsc 类型�
 
 ```bash
 cd backend
-DEEPSEEK_API_KEY=sk-... ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream.py   # 量首片延迟，预算 2s
+# 端点口径（推荐）：起好后端，量「发出请求 → 第一条 delta」，含题目定位与出题
+ADAPTIVE_MATH_BASE_URL=http://127.0.0.1:8000 ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream.py
+# provider 口径：只量上游，用来区分「上游慢」还是「我们慢」
+DEEPSEEK_API_KEY=sk-... ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream.py
 ```
 
 ## 已知限制（如实说明）
@@ -170,7 +173,7 @@ DEEPSEEK_API_KEY=sk-... ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream
 - **调参偏紧**：窗口 3 / 阈值 0.8 / 连对 2 升档 ⇒ 掌握一个知识点要连对 3 题且含一道高档题；演示前可按需放宽 `config.json`。
 - **单机单实例**：SQLite、无部署/并发优化/移动端适配；这是演示范围明确排除的。
 - **前端无独立「问问 Tutor」按钮**：靠输入框 + 答错自动触发满足验收；换学习者在设置页「清空本地数据」，刷新后获得新匿名 ID。
-- **Tutor 流式是「分片 + 收尾校准」**：`POST /api/tutor/stream` 用 SSE 逐片下发（DeepSeek `stream=true` 透传），前端边收边追加；泄题护栏逐片复查前缀，命中就停止下发、把整段换成兜底提示，客户端以 `done.text` 覆盖已收到的分片。所以学习者可能先看到半句话再被换掉，但答案数字本身不会流出去。
+- **Tutor 流式是「分片 + 收尾校准」**：`POST /api/tutor/stream` 用 SSE 逐片下发（DeepSeek `stream=true` 透传），前端边收边追加；泄题护栏逐片复查**整段已收到的文本**，并把末尾正在报出的那截（「答案是 1」这种还没说完的数字）先压住不发，命中就停止下发、把整段换成兜底提示，客户端以 `done.text` 覆盖已收到的分片。所以学习者可能先看到半句话再被换掉，但答案（含多位数）不会流出去。
 - **流式回复不落半句**：学习者中途关页面（客户端断流）时这条回复不落库——宁可没有，也不把截断的讲解留在历史里；刷新后可以重新提问。
 - **右栏 Tutor 默认显示当前题的对话**：答错后会切到刚答错的那道题（带「正在讲上一题」标注），答对或刷新页面回到当前题；同一道题上默认只留最近一轮，更早的消息用「展开更早的 N 条对话」按题展开。
 - **答题记录里没有 `question_id` 的唯一约束**：重复提交靠「题已翻页」的 409 拦住（同一道题第二次提交必然翻页），不是数据库层去重。

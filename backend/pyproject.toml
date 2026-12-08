@@ -17,8 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    # starlette.testclient（HTTP 测试缝隙）也用 httpx2，而非旧名 httpx
-    "httpx2",
+    # 测试只用运行期已有的 httpx2（starlette.testclient 的 HTTP 缝隙），不重复声明
     "mypy>=2.4",
     "pytest>=9",
     "ruff>=0.17",
