@@ -108,16 +108,17 @@ cd frontend && npm ci && npm run dev
 
 ## 演示动线（开题现场）
 
-1. 打开 <http://localhost:5173> —— 左侧栏：练习、学习分析、设置可用，任务/留言/登录注册标着「完整范围」占位；练习页从上到下：💡 例题讲解（没练过的知识点默认展开）、题目块与答题卡、📊 看板摘要，右栏是 Tutor 对话。
+1. 打开 <http://localhost:5173> —— 左侧栏：练习、学习分析、设置、账号可用，任务/留言仍标「完整范围」占位；练习页从上到下：💡 例题讲解（没练过的知识点默认展开）、题目块与答题卡、📊 看板摘要，右栏是 Tutor 对话。默认匿名，无需登录。
 2. 看例题讲解 → 在答题卡输入答案 → 提交。**答对**：绿色 callout「答对啦！」并换下一题；连续答对 2 题，题面「难度」标签从「中」升到「高」。**答错**：红色 callout「再想想看」+ 反馈详情（上一题题面 / 我的作答 / 知识点 / 档位），例题块自动收起，Tutor 自动出现引导语（真流式：后端 SSE 逐片下发、界面边收边长，只提问、不给答案）。
 3. 在 Tutor 输入框追问「为什么要先凑十？」——得到针对屏幕上这道题的进一步引导；同一道题的对话会保留，换题才开新一段。
 4. 展开 📊 看板摘要：当前知识点掌握度与 80% 达标线；「学习分析」页看全部知识点的掌握度视图，「正在学」沿先修边前进。
 5. 刷新页面 —— 凭浏览器里的匿名 ID 回到同一进度，题目与对话不重来。
 6. 现场无网 / 无 key 时的降级演示：不配 `DEEPSEEK_API_KEY` 重启后端，全程仍能做题与答疑，题目上方与 Tutor 区各出现一句「暂时连不上」的统一提示，闭环不中断。
+7. 完整范围账号动线（可选）：设置页或侧栏「登录 / 注册」注册后，账号页显示 6 位邀请码；点侧栏底部「指导者端」注册指导者，输入邀请码添加学习者并查看掌握度。换设备用账号登录即可续上原进度，不注册的匿名路径完全不受影响。
 
 ## API 一览
 
-所有学习者端点用 `X-Learner-Id` 头标识匿名学习者（前端首次访问生成并存在 localStorage）。
+所有学习者端点用 `X-Learner-Id` 头标识匿名学习者（前端首次访问生成并存在 localStorage）；**已登录时会话 Cookie 优先**，请求头被忽略，所以换设备登录能接回原进度。指导者端点在 `/guide` 区，用独立的 `guide_session` Cookie。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -130,16 +131,32 @@ cd frontend && npm ci && npm run dev
 | POST | `/api/tutor` | 答疑；`message` 为空表示「我答错了，引导我」，`question_id` 指定答疑对象（缺省为当前题） |
 | POST | `/api/tutor/stream` | 同上，但走 SSE：`delta` 事件逐片下发正文，`done` 事件带最终正文与 `degraded`；客户端以 `done.text` 为准 |
 | GET | `/api/tutor` | 某道题上的答疑历史（刷新后回看），`?question_id=` 缺省为当前题 |
+| POST | `/api/learners/register` | 可选注册：把当前匿名 ID 绑定为账号并下发 `learner_session`，原答题记录不搬 |
+| POST | `/api/learners/login` | 学习者登录；换设备凭账号取回原 ID 下的进度 |
+| GET | `/api/learners/session` | 当前身份：匿名只回本地 ID，注册后才回账号与邀请码 |
+| POST | `/api/learners/logout` | 退出登录；匿名 ID 与答题记录保留 |
+| POST | `/guide/register` | 指导者注册并下发 `guide_session` |
+| POST | `/guide/login` | 指导者登录 |
+| GET | `/guide/session` | 当前指导者；未登录回 401 |
+| POST | `/guide/logout` | 指导者退出 |
+| GET | `/guide/learners` | 已绑定的学习者列表（含当前知识点与掌握数量） |
+| POST | `/guide/learners` | 凭 6 位邀请码添加学习者；错误码 404，重复绑定 409 |
+| DELETE | `/guide/learners/{learner_id}` | 解除绑定 |
+| GET | `/guide/learners/{learner_id}/progress` | 查看已绑定学习者的掌握度，仍由答题记录推演 |
 
-响应模型见 `backend/app/schemas.py`。
+响应模型见 `backend/app/schemas.py`。口令用 PBKDF2-HMAC-SHA256 加盐慢哈希，明文不落库；会话令牌存 SQLite、经 HttpOnly + SameSite=Lax Cookie 传递。
 
 ## 数据模型
 
-SQLite 三张表（`backend/app/db.py`）：
+SQLite 七张表（`backend/app/db.py`）：
 
 - `answer_records`：答题记录——学习者 ID、题目快照（ID/题面/知识点/难度档）、作答、对错、时间。**学习者的掌握度与难度档都由它推演，不另存状态。**
 - `generated_questions`：变式题缓存——按（知识点, 难度档, 档内第几题）唯一，含题面、答案、来源（`llm` / `fallback`）。内容是公共的，学习者之间共享同一道题；缓存是判分不错位的前提（LLM 输出不可复现）。
 - `tutor_messages`：答疑消息——按（学习者, 题目）归属，含角色、正文、是否降级、时间。
+- `learners`：可选学习者账号——以原匿名 ID 为主键，加账号名、口令摘要与 6 位邀请码；注册不复制答题记录。
+- `guide_accounts`：指导者账号，与学习者 ID 空间隔离。
+- `guide_learners`：指导者↔学习者绑定关系，按（指导者, 学习者）唯一。
+- `sessions`：两种主体的会话令牌与有效期，30 天过期。
 
 内容骨架是人工整理的 10 个**知识点** / 11 条先修边 / 每点三档参考题与例题：`backend/app/data/knowledge_graph.json`。
 
@@ -147,7 +164,7 @@ SQLite 三张表（`backend/app/db.py`）：
 
 ```bash
 cd backend
-./.venv/Scripts/python.exe -m pytest -q                       # 227 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
+./.venv/Scripts/python.exe -m pytest -q                       # 243 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
 ./.venv/Scripts/python.exe -m mypy --strict app tests
 ./.venv/Scripts/python.exe -m ruff check .
 ./.venv/Scripts/python.exe -m ruff format --check .
@@ -177,6 +194,8 @@ DEEPSEEK_API_KEY=sk-... ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream
 - **流式回复不落半句**：学习者中途关页面（客户端断流）时这条回复不落库——宁可没有，也不把截断的讲解留在历史里；刷新后可以重新提问。
 - **右栏 Tutor 默认显示当前题的对话**：答错后会切到刚答错的那道题（带「正在讲上一题」标注），答对或刷新页面回到当前题；同一道题上默认只留最近一轮，更早的消息用「展开更早的 N 条对话」按题展开。
 - **答题记录里没有 `question_id` 的唯一约束**：重复提交靠「题已翻页」的 409 拦住（同一道题第二次提交必然翻页），不是数据库层去重。
+- **账号是轻量实现**：PBKDF2 迭代次数固定、无改密/找回、无 CSRF 令牌（靠 SameSite=Lax + 同源 JSON 请求），面向毕设演示而非公网生产；邀请码只回答「绑定谁」，不是第二重身份认证。
+- **邀请码只给已登录的学习者看**：设置页/账号页在会话成立后才展示；指导者输入错码回 404，不泄露该码对应谁。
 - **口径调整只对真实 provider 有意义**：提示词已要求按人教版术语（如「进位」「退位」「凑十法」）表述，实际效果需用真实 key 人工冒烟，自动化测试只验证提示结构与降级契约。
 
 ## 目录结构
@@ -195,14 +214,20 @@ backend/
     tutor.py  tutor_guidance.py     Tutor 与泄题判定
     providers/              provider 层（deepseek / fake / retry）
     db.py  models.py  records.py  content.py  config.py  schemas.py
+    security.py            口令哈希、会话令牌、6 位邀请码
+    accounts.py            学习者/指导者账号、绑定关系、会话仓储
+    identity.py            学习者身份解析：会话优先，匿名请求头兜底
+    account_api.py  guide_api.py    账号端点与 /guide 区
     data/                   config.json、knowledge_graph.json
   tests/                    HTTP 缝隙测试 + 假 provider
 frontend/
-  src/App.vue               壳：可收起侧栏 + 顶栏三档字号；任务/留言/登录注册占位页
-  src/views/                PracticeView 练习页（块模型 + Tutor 真流式）、AnalyticsView 学习分析、SettingsView 设置
+  src/App.vue               壳：可收起侧栏 + 顶栏三档字号 + 两端切换
+  src/views/                PracticeView 练习页（块模型 + Tutor 真流式）、AnalyticsView 学习分析、SettingsView 设置、AuthView 学习者账号
+  src/GuideApp.vue          指导者端：登录注册 + 总览（凭邀请码添加学习者）
   src/styles.css            Notion 令牌与基础件（块 / callout / 按钮 / 输入 / 条形）
   src/fontScale.ts          三档字号（html[data-fs] + localStorage）
   src/learner.ts            匿名学习者 ID（localStorage）
+  src/auth.ts               账号会话状态与 API 适配（不用状态库）
 docs/
   adr/0001-…                手写编排 / provider 解耦的决策
   adr/0002-…                移除 Element Plus、UI 组件全部手写的决策

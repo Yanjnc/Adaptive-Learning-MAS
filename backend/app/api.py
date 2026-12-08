@@ -10,11 +10,12 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
 from app.content import load_knowledge_graph
 from app.coordinator import Coordinator, QuestionMoved, TutorExchange, UnknownQuestion
+from app.identity import learner_id_for
 from app.records import records_for_learner
 from app.schemas import (
     AnswerIn,
@@ -58,7 +59,7 @@ def build_router(coordinator: Coordinator) -> APIRouter:
         )
 
     @router.get("/example", response_model=CurrentExampleOut)
-    def get_example(learner_id: str = Header(alias="X-Learner-Id")) -> CurrentExampleOut:
+    def get_example(learner_id: str = Depends(learner_id_for)) -> CurrentExampleOut:
         """练习前先看当前知识点的例题讲解。"""
         point = coordinator.current_point(learner_id)
         return CurrentExampleOut(
@@ -68,14 +69,14 @@ def build_router(coordinator: Coordinator) -> APIRouter:
         )
 
     @router.get("/question", response_model=QuestionOut)
-    def get_question(learner_id: str = Header(alias="X-Learner-Id")) -> QuestionOut:
+    def get_question(learner_id: str = Depends(learner_id_for)) -> QuestionOut:
         """当前知识点的练习题。"""
         return QuestionOut.from_question(coordinator.current_question(learner_id))
 
     @router.post("/answers", response_model=FeedbackOut)
     def submit_answer(
         submission: AnswerIn,
-        learner_id: str = Header(alias="X-Learner-Id"),
+        learner_id: str = Depends(learner_id_for),
     ) -> FeedbackOut:
         """提交作答，立即返回对错；是否换点由协调者按掌握度重新规划。
 
@@ -92,22 +93,22 @@ def build_router(coordinator: Coordinator) -> APIRouter:
 
     @router.get("/progress", response_model=ProgressOut)
     def get_current_progress(
-        learner_id: str = Header(alias="X-Learner-Id"),
+        learner_id: str = Depends(learner_id_for),
     ) -> ProgressOut:
-        """当前在图谱上的位置与各知识点掌握度；凭匿名 ID 重开即可回到这里。"""
+        """当前在图谱上的位置与各知识点掌握度；凭匿名 ID 或登录会话都能回来。"""
         return ProgressOut.from_progress(coordinator.progress(learner_id))
 
     @router.get("/answers", response_model=list[AnswerRecordOut])
     def get_answers(
-        learner_id: str = Header(alias="X-Learner-Id"),
+        learner_id: str = Depends(learner_id_for),
     ) -> list[AnswerRecordOut]:
-        """当前匿名学习者的答题记录，按提交顺序。"""
+        """当前学习者（匿名或已登录）的答题记录，按提交顺序。"""
         return [AnswerRecordOut.from_record(record) for record in records_for_learner(learner_id)]
 
     @router.post("/tutor", response_model=TutorReplyOut)
     def ask_tutor(
         request: TutorAskIn,
-        learner_id: str = Header(alias="X-Learner-Id"),
+        learner_id: str = Depends(learner_id_for),
     ) -> TutorReplyOut:
         """答疑：就 ``question_id`` 指向的题向 Tutor 提问；``message`` 为空即「我答错了，引导我」。
 
@@ -126,7 +127,7 @@ def build_router(coordinator: Coordinator) -> APIRouter:
     @router.post("/tutor/stream")
     def ask_tutor_stream(
         request: TutorAskIn,
-        learner_id: str = Header(alias="X-Learner-Id"),
+        learner_id: str = Depends(learner_id_for),
     ) -> StreamingResponse:
         """答疑（SSE）：首片一到就下发，学习者不必等整段生成完。
 
@@ -169,7 +170,7 @@ def build_router(coordinator: Coordinator) -> APIRouter:
 
     @router.get("/tutor", response_model=list[TutorMessageOut])
     def get_tutor_history(
-        learner_id: str = Header(alias="X-Learner-Id"),
+        learner_id: str = Depends(learner_id_for),
         question_id: str | None = None,
     ) -> list[TutorMessageOut]:
         """某道题上的答疑对话历史，按时间顺序，供刷新后回看；缺省取当前题。"""

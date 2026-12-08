@@ -7,11 +7,14 @@ import os
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app.account_api import build_learner_account_router
+from app.accounts import prune_sessions
 from app.api import build_router
 from app.config import load_config
 from app.content import load_knowledge_graph
 from app.coordinator import Coordinator
 from app.db import ensure_schema
+from app.guide_api import build_guide_router
 from app.providers import LLMProvider, LLMProviderError, LLMRequest
 from app.providers.deepseek import DeepSeekProvider
 from app.providers.retry import RetryingProvider
@@ -32,6 +35,7 @@ class _MissingKeyProvider(LLMProvider):
 def create_app(provider: LLMProvider | None = None) -> FastAPI:
     """装配应用；测试可注入假 provider，不注入时用生产 provider。"""
     ensure_schema()
+    prune_sessions()
     load_config()  # 启动即校验集中配置，坏配置让应用起不来，不带病运行。
 
     application = FastAPI(title="自适应 AI 学习系统（小学数学）")
@@ -40,6 +44,8 @@ def create_app(provider: LLMProvider | None = None) -> FastAPI:
         provider if provider is not None else _default_provider(),
     )
     application.include_router(build_router(coordinator))
+    application.include_router(build_learner_account_router())
+    application.include_router(build_guide_router(coordinator))
 
     @application.exception_handler(QuestionGenerationError)
     def _generation_failed(_request: Request, exc: QuestionGenerationError) -> JSONResponse:

@@ -80,6 +80,53 @@ def ensure_schema() -> None:
             "CREATE INDEX IF NOT EXISTS idx_tutor_messages_lookup "
             "ON tutor_messages (learner_id, question_id, id)"
         )
+        # 账号体系（#5）：learners 以匿名 ID 为主键。注册只是给这条已有身份加上
+        # 可选口令与邀请码，答题记录一行都不用搬——学习循环本来就全靠记录推演。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS learners (
+                learner_id TEXT PRIMARY KEY,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                invite_code TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS guide_accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS guide_learners (
+                guide_id INTEGER NOT NULL,
+                learner_id TEXT NOT NULL,
+                bound_at TEXT NOT NULL,
+                PRIMARY KEY (guide_id, learner_id)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                subject_kind TEXT NOT NULL,
+                subject_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_subject ON sessions (subject_kind, subject_id)"
+        )
 
 
 def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:

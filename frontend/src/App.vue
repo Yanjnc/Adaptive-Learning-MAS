@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
+import GuideApp from './GuideApp.vue'
+import { learnerAccount, loadLearnerAccount } from './auth'
 import { applyFontScale, FONT_OPTIONS, loadFontScale, type FontScale } from './fontScale'
 import { getLearnerId, shortLearnerId } from './learner'
 import AnalyticsView from './views/AnalyticsView.vue'
+import AuthView from './views/AuthView.vue'
 import PracticeView from './views/PracticeView.vue'
 import SettingsView from './views/SettingsView.vue'
 
@@ -23,7 +26,7 @@ const NAV: NavItem[] = [
   { id: 'tasks', icon: '✅', label: '任务', phase: '完整范围' },
   { id: 'messages', icon: '💬', label: '留言', phase: '完整范围' },
   { id: 'settings', icon: '⚙️', label: '设置' },
-  { id: 'auth', icon: '🔑', label: '登录 / 注册', phase: '完整范围' },
+  { id: 'auth', icon: '🔑', label: '登录 / 注册' },
 ]
 
 const TITLES: Record<ViewId, string> = {
@@ -32,21 +35,30 @@ const TITLES: Record<ViewId, string> = {
   tasks: '任务',
   messages: '留言',
   settings: '设置',
-  auth: '登录 / 注册',
+  auth: '账号',
 }
 
 const PLACEHOLDERS: Partial<Record<ViewId, { issue: string; note: string }>> = {
   tasks: { issue: '#7', note: '指导者布置的学习任务与完成进度，完整范围交付。' },
   messages: { issue: '#7', note: '收到指导者的留言（只读），完整范围交付。' },
-  auth: { issue: '#5', note: '可选注册绑定匿名进度、跨设备续学，完整范围交付。' },
 }
 
 const view = ref<ViewId>('practice')
 const collapsed = ref(false)
 const fontScale = ref<FontScale>(loadFontScale())
 const learnerId = getLearnerId()
+const appMode = ref<'learner' | 'guide'>('learner')
+const authLabel = computed(() => (learnerAccount.value?.registered ? '我的账号' : '登录 / 注册'))
+const identityLabel = computed(() => learnerAccount.value?.username ?? '匿名学习者')
 
-onMounted(() => applyFontScale(fontScale.value))
+onMounted(() => {
+  applyFontScale(fontScale.value)
+  // 会话查询失败不该挡住「打开即练」：吞掉错误后仍按匿名身份渲染。
+  void loadLearnerAccount().catch(() => {
+    learnerAccount.value = null
+  })
+  // 指导者会话由 GuideApp 进入时再查，避免每次打开学习者端都发一次 401。
+})
 
 function setFont(scale: FontScale): void {
   fontScale.value = scale
@@ -55,12 +67,13 @@ function setFont(scale: FontScale): void {
 </script>
 
 <template>
-  <div class="app" :class="{ collapsed }">
+  <GuideApp v-if="appMode === 'guide'" @back="appMode = 'learner'" />
+  <div v-else class="app" :class="{ collapsed }">
     <aside class="sidebar">
       <button class="side-ident" type="button" @click="view = 'settings'">
         <span class="avatar">🙂</span>
         <span class="side-label side-text">
-          <b>匿名学习者</b><br />
+          <b>{{ identityLabel }}</b><br />
           <span class="tiny">点击进入设置</span>
         </span>
       </button>
@@ -75,12 +88,22 @@ function setFont(scale: FontScale): void {
           @click="view = item.id"
         >
           <span class="ic">{{ item.icon }}</span>
-          <span class="side-label side-text">{{ item.label }}</span>
+          <span class="side-label side-text">
+            {{ item.id === 'auth' ? authLabel : item.label }}
+          </span>
           <span v-if="item.phase" class="phase side-label side-text">{{ item.phase }}</span>
         </button>
       </nav>
       <div class="side-foot">
-        <span class="tiny side-label side-text">匿名 ID：{{ shortLearnerId(learnerId) }}</span>
+        <span class="tiny side-label side-text">ID：{{ shortLearnerId(learnerId) }}</span>
+        <button
+          class="side-guide side-label side-text"
+          type="button"
+          title="指导者端"
+          @click="appMode = 'guide'"
+        >
+          👩‍🏫 指导者端
+        </button>
       </div>
     </aside>
 
@@ -105,7 +128,13 @@ function setFont(scale: FontScale): void {
       <div class="content">
         <PracticeView v-if="view === 'practice'" @navigate="view = $event" />
         <AnalyticsView v-else-if="view === 'analytics'" />
-        <SettingsView v-else-if="view === 'settings'" :font-scale="fontScale" @set-font="setFont" />
+        <SettingsView
+          v-else-if="view === 'settings'"
+          :font-scale="fontScale"
+          @set-font="setFont"
+          @navigate="view = $event"
+        />
+        <AuthView v-else-if="view === 'auth'" @navigate="view = $event" />
         <section v-else class="placeholder">
           <div class="page-title">{{ TITLES[view] }}</div>
           <div class="callout tip">
@@ -195,6 +224,12 @@ function setFont(scale: FontScale): void {
 .side-item .phase { margin-left: auto; font-size: 0.6875rem; color: var(--text3); }
 
 .side-foot { margin-top: auto; border-top: 1px solid var(--line); padding-top: 0.5rem; }
+.side-guide {
+  display: block; width: 100%; text-align: left; min-height: 2.75rem;
+  border: none; border-radius: var(--r); background: none; color: var(--text);
+  font-size: var(--meta2); cursor: pointer; padding: 0.375rem 0.5rem;
+}
+.side-guide:hover { background: var(--hover); }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
