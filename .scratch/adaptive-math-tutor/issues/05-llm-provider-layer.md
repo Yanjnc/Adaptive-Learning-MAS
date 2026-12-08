@@ -1,6 +1,6 @@
 # 05: LLM provider 层（prefactor）
 
-**Phase:** MVP
+**Phase:** 演示范围
 
 **What to build:** 落地 ADR-0001 的解耦硬约束：统一的 LLM provider 接口，调用方只依赖接口、不感知具体实现；DeepSeek 实现；脚本化假实现（按序返回预设响应，可编程注入超时/格式错误）；超时与最简重试；LLM 失败转为结构化异常交由调用方兜底。真实 DeepSeek API 不进自动化测试，以人工冒烟验证连通。本票是后续 06、08 的地基，为 prefactor 性质，尽早开工。
 
