@@ -50,7 +50,8 @@ def test_wrong_answer_gets_incorrect_feedback(learner: Learner) -> None:
 
 def test_non_numeric_answer_gets_incorrect_feedback(learner: Learner) -> None:
     """根本不是数字的作答也算答错，不算服务器错误。"""
-    assert learner.submit(LEARNER_A_HEADERS, "七") == {"correct": False}
+    question = learner.question(LEARNER_A_HEADERS)
+    assert learner.submit(LEARNER_A_HEADERS, question["id"], "七") == {"correct": False}
 
 
 def test_submission_is_recorded_with_question_snapshot(
@@ -85,13 +86,56 @@ def test_records_are_isolated_per_learner(learner: Learner) -> None:
     assert [record["correct"] for record in b_records] == [False]
 
 
+def test_stale_question_id_is_rejected_and_leaves_no_record(
+    learner: Learner, client: TestClient
+) -> None:
+    """停在旧页面或双标签页里提交已翻页的题：409「这题已翻页」，且不落记录。
+
+    不拦的话这次提交会判到推进后的出题位上，记下学习者没见过的题目快照，
+    答案碰巧相等还会被记成答对，污染掌握度与连对计数。
+    """
+    stale = learner.question(LEARNER_A_HEADERS)
+    learner.answer_correctly(LEARNER_A_HEADERS)  # 出题位推进，stale 这道题已经翻页
+
+    response = client.post(
+        "/api/answers",
+        headers=LEARNER_A_HEADERS,
+        json={"question_id": stale["id"], "answer": "7"},
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "这题已翻页"}
+    assert len(learner.records(LEARNER_A_HEADERS)) == 1
+
+
+def test_duplicate_submission_of_the_same_question_is_rejected(
+    learner: Learner, client: TestClient, provider: ReferenceVariantProvider
+) -> None:
+    """同一道题连点两次（连点、回车两次）：第二次 409，记录只有一条。"""
+    question = learner.question(LEARNER_A_HEADERS)
+    answer = str(provider.answer_for(question["stem"]))
+
+    first = learner.submit(LEARNER_A_HEADERS, question["id"], answer)
+    second = client.post(
+        "/api/answers",
+        headers=LEARNER_A_HEADERS,
+        json={"question_id": question["id"], "answer": answer},
+    )
+
+    assert first == {"correct": True}
+    assert second.status_code == 409
+    assert len(learner.records(LEARNER_A_HEADERS)) == 1
+
+
 def test_learner_id_is_required(client: TestClient) -> None:
     """请求不带匿名学习者 ID 时，不建立无主的答题记录。"""
     assert client.get("/api/question").status_code == 422
-    assert client.post("/api/answers", json={"answer": "7"}).status_code == 422
+    body = {"question_id": "gen:add-within-10:medium:0", "answer": "7"}
+    assert client.post("/api/answers", json=body).status_code == 422
 
 
 @pytest.mark.parametrize("submitted", ["8", "七"])
 def test_any_wrong_submission_is_feedback_not_an_error(learner: Learner, submitted: str) -> None:
     """数字答错与乱填都走同一条“答错”反馈路径。"""
-    assert learner.submit(LEARNER_A_HEADERS, submitted) == {"correct": False}
+    question = learner.question(LEARNER_A_HEADERS)
+    assert learner.submit(LEARNER_A_HEADERS, question["id"], submitted) == {"correct": False}

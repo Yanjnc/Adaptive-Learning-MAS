@@ -53,20 +53,27 @@ class Learner:
         """当前该答的题（含知识点与难度档，不含答案）。"""
         return self._get("/api/question", headers)
 
-    def submit(self, headers: dict[str, str], answer: str) -> dict[str, Any]:
-        response = self._client.post("/api/answers", headers=headers, json={"answer": answer})
+    def submit(self, headers: dict[str, str], question_id: str, answer: str) -> dict[str, Any]:
+        """就指定那道题交卷；``question_id`` 必须是当前题的 ID，否则后端回 409。"""
+        response = self._client.post(
+            "/api/answers", headers=headers, json={"question_id": question_id, "answer": answer}
+        )
         assert response.status_code == 200, response.text
         return cast(dict[str, Any], response.json())
 
     def answer_correctly(self, headers: dict[str, str]) -> dict[str, Any]:
         """把当前这道题答对。"""
         question = self.question(headers)
-        return self.submit(headers, str(self._provider.answer_for(question["stem"])))
+        return self.submit(
+            headers, question["id"], str(self._provider.answer_for(question["stem"]))
+        )
 
     def answer_wrongly(self, headers: dict[str, str]) -> dict[str, Any]:
         """把当前这道题答错（正确答案加一，必然不等于答案）。"""
         question = self.question(headers)
-        return self.submit(headers, str(self._provider.answer_for(question["stem"]) + 1))
+        return self.submit(
+            headers, question["id"], str(self._provider.answer_for(question["stem"]) + 1)
+        )
 
     def progress(self, headers: dict[str, str]) -> dict[str, Any]:
         return self._get("/api/progress", headers)

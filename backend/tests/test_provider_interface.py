@@ -24,9 +24,7 @@ def test_caller_passes_prompt_through_the_provider_interface() -> None:
             return f"回答：{request.user}"
 
     def ask_tutor(provider: LLMProvider, question: str) -> str:
-        return provider.complete(
-            LLMRequest(system="用小学生能听懂的话回答", user=question)
-        )
+        return provider.complete(LLMRequest(system="用小学生能听懂的话回答", user=question))
 
     assert ask_tutor(EchoProvider(), "3 + 4 = ?") == "回答：3 + 4 = ?"
 

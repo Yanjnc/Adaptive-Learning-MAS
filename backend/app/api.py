@@ -3,10 +3,10 @@
 端点只做 HTTP 适配；学习循环（诊断→规划→练习）由协调者编排。
 """
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, HTTPException
 
 from app.content import load_knowledge_graph
-from app.coordinator import Coordinator
+from app.coordinator import Coordinator, QuestionMoved, UnknownQuestion
 from app.records import records_for_learner
 from app.schemas import (
     AnswerIn,
@@ -69,8 +69,18 @@ def build_router(coordinator: Coordinator) -> APIRouter:
         submission: AnswerIn,
         learner_id: str = Header(alias="X-Learner-Id"),
     ) -> FeedbackOut:
-        """提交作答，立即返回对错；是否换点由协调者按掌握度重新规划。"""
-        return FeedbackOut(correct=coordinator.submit_answer(learner_id, submission.answer))
+        """提交作答，立即返回对错；是否换点由协调者按掌握度重新规划。
+
+        ``question_id`` 与当前题不符即 409「这题已翻页」且不落记录：同一道题
+        重复提交只会成功一次，停在不刷新的旧页面上作答也不会判到新题上。
+        """
+        try:
+            correct = coordinator.submit_answer(
+                learner_id, submission.question_id, submission.answer
+            )
+        except QuestionMoved as moved:
+            raise HTTPException(status_code=409, detail="这题已翻页") from moved
+        return FeedbackOut(correct=correct)
 
     @router.get("/progress", response_model=ProgressOut)
     def get_current_progress(
@@ -91,21 +101,30 @@ def build_router(coordinator: Coordinator) -> APIRouter:
         request: TutorAskIn,
         learner_id: str = Header(alias="X-Learner-Id"),
     ) -> TutorReplyOut:
-        """答疑：就当前题向 Tutor 提问；``message`` 为空即「我答错了，引导我」。
+        """答疑：就 ``question_id`` 指向的题向 Tutor 提问；``message`` 为空即「我答错了，引导我」。
+
+        不传 ``question_id`` 就针对当前题；答错后前端传刚作答的那道题，于是引导
+        的是学习者真正做过的题，而不是刚换出来的新题。
 
         provider 故障或回复泄题都会降级为兜底提示并照常回 200——答疑绝不
         把学习者挡在 500 前面。
         """
-        return TutorReplyOut.from_exchange(coordinator.ask_tutor(learner_id, request.message))
+        try:
+            exchange = coordinator.ask_tutor(learner_id, request.message, request.question_id)
+        except UnknownQuestion as unknown:
+            raise HTTPException(status_code=404, detail="找不到这道题") from unknown
+        return TutorReplyOut.from_exchange(exchange)
 
     @router.get("/tutor", response_model=list[TutorMessageOut])
     def get_tutor_history(
         learner_id: str = Header(alias="X-Learner-Id"),
+        question_id: str | None = None,
     ) -> list[TutorMessageOut]:
-        """当前题上的答疑对话历史，按时间顺序，供刷新后回看。"""
-        return [
-            TutorMessageOut.from_message(message)
-            for message in coordinator.tutor_history(learner_id)
-        ]
+        """某道题上的答疑对话历史，按时间顺序，供刷新后回看；缺省取当前题。"""
+        try:
+            messages = coordinator.tutor_history(learner_id, question_id)
+        except UnknownQuestion as unknown:
+            raise HTTPException(status_code=404, detail="找不到这道题") from unknown
+        return [TutorMessageOut.from_message(message) for message in messages]
 
     return router
