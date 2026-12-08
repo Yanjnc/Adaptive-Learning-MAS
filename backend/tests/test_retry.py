@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import pytest
 
 from app.providers import LLMOutputError, LLMProvider, LLMRequest, LLMTimeoutError
@@ -58,3 +60,39 @@ def test_retry_can_be_limited_to_a_single_attempt() -> None:
     with pytest.raises(LLMTimeoutError):
         provider.complete(_request())
     assert len(fake.calls) == 1
+
+
+def test_stream_retries_when_nothing_was_sent_yet() -> None:
+    """一片都没发出去就失败：整段重试，学习者不会看到重复内容。"""
+    fake = ScriptedProvider([LLMTimeoutError("模拟超时"), "重试后的回答"])
+    provider = RetryingProvider(fake, max_attempts=2)
+
+    assert "".join(provider.stream(_request())) == "重试后的回答"
+    assert len(fake.calls) == 2
+
+
+def test_stream_does_not_retry_after_a_chunk_was_sent() -> None:
+    """已经发过分片再失败：直接上抛，绝不重放前半段。"""
+
+    class HalfwayProvider(LLMProvider):
+        def __init__(self) -> None:
+            self.attempts = 0
+
+        def complete(self, request: LLMRequest) -> str:
+            raise AssertionError("流式路径不该回落到非流式")
+
+        def stream(self, request: LLMRequest) -> Iterator[str]:
+            self.attempts += 1
+            yield "前半段"
+            raise LLMTimeoutError("中途断流")
+
+    inner = HalfwayProvider()
+    provider = RetryingProvider(inner, max_attempts=3)
+    seen: list[str] = []
+
+    with pytest.raises(LLMTimeoutError):
+        for chunk in provider.stream(_request()):
+            seen.append(chunk)
+
+    assert seen == ["前半段"]
+    assert inner.attempts == 1

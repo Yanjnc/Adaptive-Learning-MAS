@@ -1,7 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-import { MASTERY_THRESHOLD, fetchProgress, masteryPercent, type KnowledgePoint, type Progress } from '../api'
+import {
+  MASTERY_THRESHOLD,
+  TutorStreamError,
+  fetchProgress,
+  masteryPercent,
+  streamTutorReply,
+  type KnowledgePoint,
+  type Progress,
+} from '../api'
 import { getLearnerId } from '../learner'
 
 type Difficulty = 'low' | 'medium' | 'high'
@@ -96,40 +104,46 @@ const tutorBusy = ref(false)
 const submitting = ref(false)
 const tutorLog = ref<HTMLElement | null>(null)
 
-// —— 前端模拟流式（spec 实现决策 13 的第一步）：拿到完整回复后逐字呈现；
-// #4 落地真 SSE 后，把 askTutor 换成 EventSource 消费即可删掉这段。 ——
-const stream = ref<{ index: number; shown: string } | null>(null)
-let streamTimer: number | undefined
+// —— 真流式（#4）：后端逐片下发，收到一片追加一片，收尾以 done 的正文为准。 ——
+/** 正在接收的这一条 Tutor 回复：渲染成历史之后的一条临时气泡，收尾后交给历史。 */
+const streamingText = ref('')
+/** 是否正在接收：还没收到第一片时也要有气泡和光标，否则点完发送像没反应。 */
+const streaming = ref(false)
+let tutorAbort: AbortController | null = null
+/**
+ * 第几次提问。旧请求被新请求取代时，它的收尾不能再动界面状态——否则会把新请求
+ * 刚设好的「接收中」关掉，气泡停在半句话上。
+ */
+let latestAsk = 0
 
-function stopStream(): void {
-  if (streamTimer !== undefined) {
-    window.clearInterval(streamTimer)
-    streamTimer = undefined
-  }
-  stream.value = null
+/** 中止并清空正在接收的那条回复：重拉历史或离开页面时调用。 */
+function resetStreaming(): void {
+  tutorAbort?.abort()
+  tutorAbort = null
+  streaming.value = false
+  streamingText.value = ''
 }
 
-function animateMessage(index: number, full: string): void {
-  stopStream()
-  let shown = 0
-  stream.value = { index, shown: '' }
-  streamTimer = window.setInterval(() => {
-    shown = Math.min(full.length, shown + 2)
-    if (stream.value) stream.value.shown = full.slice(0, shown)
-    void scrollTutorToBottom()
-    if (shown >= full.length) stopStream()
-  }, 28)
-}
+onBeforeUnmount(resetStreaming)
 
-onBeforeUnmount(stopStream)
+// —— 更早的对话按题收起（#3 关单时承诺，本票一并补）——
+/**
+ * 右栏默认只留最近一轮（学习者一问 + Tutor 一答），更早的折起来。
+ * 「按题」的语义由后端只返回当前题的对话支撑：换题即换一段对话，收起状态也跟着复位。
+ */
+const earlierOpen = ref(false)
+/** 收起时保留的条数：一轮问答正好两条。 */
+const EARLIER_KEEP = 2
+const hiddenCount = computed(() => Math.max(0, tutorMessages.value.length - EARLIER_KEEP))
+const visibleMessages = computed(() =>
+  tutorMessages.value
+    .map((message, index) => ({ message, index }))
+    .slice(earlierOpen.value ? 0 : hiddenCount.value),
+)
 
-function displayedText(msg: TutorMessage, index: number): string {
-  return stream.value?.index === index ? stream.value.shown : msg.text
-}
-
-function isStreaming(index: number): boolean {
-  return stream.value?.index === index
-}
+watch(tutorQuestionId, () => {
+  earlierOpen.value = false
+})
 
 const difficultyText = computed(() => {
   if (question.value === null) return ''
@@ -289,8 +303,8 @@ async function loadTutorHistory(): Promise<void> {
       headers: { 'X-Learner-Id': learnerId },
     })
     if (!response.ok) throw new Error(`加载对话失败（${response.status}）`)
-    // 重拉会替换整段对话数组：先停掉正在播放的模拟流式，别让下标错位到另一条消息上。
-    stopStream()
+    // 重拉会替换整段对话数组：先停掉正在接收的那条流式回复，别让它继续往新数组后面追加。
+    resetStreaming()
     tutorMessages.value = (await response.json()) as TutorMessage[]
     tutorError.value = ''
     await scrollTutorToBottom()
@@ -303,33 +317,52 @@ async function askTutor(message: string): Promise<void> {
   const text = message.trim()
   tutorError.value = ''
   tutorBusy.value = true
-  const countBefore = tutorMessages.value.length
+  // 上一次提问还在接收就先掐掉：同一时刻右栏只该有一条在长的回复。
+  resetStreaming()
+  const askId = ++latestAsk
+  const controller = new AbortController()
+  tutorAbort = controller
+  streaming.value = true
+  // 学习者的话先上屏：流式期间也要看得见自己问了什么（历史收尾时会被库里的那条替换）。
+  let optimistic: TutorMessage | null = null
+  if (text !== '') {
+    optimistic = { role: 'learner', text, degraded: false, created_at: new Date().toISOString() }
+    tutorMessages.value = [...tutorMessages.value, optimistic]
+  }
   try {
-    const response = await fetch('/api/tutor', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Learner-Id': learnerId,
+    const result = await streamTutorReply(
+      learnerId,
+      { message: text, question_id: tutorQuestionId.value },
+      (delta) => {
+        streamingText.value += delta
+        void scrollTutorToBottom()
       },
-      body: JSON.stringify({ message: text, question_id: tutorQuestionId.value }),
-    })
+      controller.signal,
+    )
+    // 以 done 的正文为准：中途泄题时后端已把整段换成兜底提示，之前的片段要丢掉。
+    streamingText.value = result.text
+    streaming.value = false
+    // 收尾后重拉历史：库里的那条才是权威（含 degraded 与时间戳），也顺带覆盖幂等路径。
+    await loadTutorHistory()
+  } catch (caught) {
+    // 自己主动掐掉的（换题、重拉历史、离开页面）不算失败，别弹红字。
+    if (caught instanceof DOMException && caught.name === 'AbortError') return
+    // 这一问没送达：把乐观上屏的那条撤掉，别让界面留着一条库里没有的话。
+    if (optimistic !== null) {
+      tutorMessages.value = tutorMessages.value.filter((entry) => entry !== optimistic)
+    }
     // 题目找不到了（换了库或 ID 失效）：说清原因，别让它冒充成一次普通的提问失败。
-    if (response.status === 404) {
+    if (caught instanceof TutorStreamError && caught.status === 404) {
       tutorError.value = '这道题已经找不到了，刷新页面就能继续就当前题提问。'
       return
     }
-    if (!response.ok) throw new Error(`提问失败（${response.status}）`)
-    // 空消息进入是幂等的：重拉历史比本地追加更可靠，也不会重复自动提示。
-    await loadTutorHistory()
-    // 历史里新增了 Tutor 回复就模拟流式呈现它；刷新式重拉（没有新增）不动。
-    const last = tutorMessages.value[tutorMessages.value.length - 1]
-    if (tutorMessages.value.length > countBefore && last && last.role === 'tutor') {
-      animateMessage(tutorMessages.value.length - 1, last.text)
-    }
-  } catch (caught) {
     tutorError.value = caught instanceof Error ? caught.message : '提问失败'
   } finally {
-    tutorBusy.value = false
+    // 只有仍是最新那次提问才收尾，避免被取代的旧请求把新请求的「接收中」关掉。
+    if (askId === latestAsk) {
+      streaming.value = false
+      tutorBusy.value = false
+    }
   }
 }
 
@@ -450,23 +483,36 @@ async function scrollTutorToBottom(): Promise<void> {
       </div>
 
       <aside class="rail">
-        <div class="rail-h">🤖 Tutor 答疑 <span class="tag warn">模拟流式</span></div>
+        <div class="rail-h">🤖 Tutor 答疑</div>
         <div ref="tutorLog" class="chat">
           <!-- 答错后右栏讲的是上一题，左边已经是新题：说清对象，免得学习者以为在讲屏幕上这道。 -->
           <p v-if="tutorQuestionId !== null && tutorQuestionId !== question?.id" class="tutor-target">
             正在讲上一题（你刚答错的那道）。
           </p>
           <p v-if="degradedVisible" class="degraded-note">{{ DEGRADED_NOTES.tutor }}</p>
-          <p v-if="tutorMessages.length === 0" class="tutor-empty">
+          <p v-if="tutorMessages.length === 0 && !streaming" class="tutor-empty">
             算错了也没关系——答错会自动请你提问，你也可以在这里说说卡在哪一步。
           </p>
-          <div
-            v-for="(entry, index) in tutorMessages"
-            :key="index"
-            class="msg"
-            :class="entry.role === 'learner' ? 'me' : 'tutor'"
+          <!-- 更早的对话默认收起：右栏只留最近一轮，翻旧话才展开（按题收起，换题即复位）。 -->
+          <button
+            v-if="hiddenCount > 0"
+            class="link-btn earlier-btn"
+            type="button"
+            @click="earlierOpen = !earlierOpen"
           >
-            {{ displayedText(entry, index) }}<span v-if="isStreaming(index)" class="cursor">▍</span>
+            {{ earlierOpen ? '收起更早的对话' : `展开更早的 ${hiddenCount} 条对话` }}
+          </button>
+          <div
+            v-for="item in visibleMessages"
+            :key="item.index"
+            class="msg"
+            :class="item.message.role === 'learner' ? 'me' : 'tutor'"
+          >
+            {{ item.message.text }}
+          </div>
+          <!-- 正在接收的这一条：收尾后由重拉的历史接替，光标只在接收期间闪。 -->
+          <div v-if="streaming || streamingText !== ''" class="msg tutor">
+            <span v-if="streamingText === ''" class="dim">正在想…</span>{{ streamingText }}<span v-if="streaming" class="cursor">▍</span>
           </div>
         </div>
         <p v-if="tutorError" class="error tutor-error">{{ tutorError }}</p>
@@ -574,6 +620,8 @@ async function scrollTutorToBottom(): Promise<void> {
 .tutor-empty { color: var(--text3); font-size: var(--meta2); margin: 0.5rem 0; }
 .tutor-target { color: var(--text3); font-size: var(--meta); margin: 0 0 0.375rem; }
 .tutor-error { margin: 0 0.75rem; }
+/* 「展开更早的对话」：展开动作而非提交，沿用 link-btn（含 ≥44px 触控高度），只压小字号。 */
+.earlier-btn { align-self: flex-start; font-size: var(--meta); margin-bottom: 0.25rem; }
 
 .chat-in { display: flex; gap: 0.5rem; padding: 0.625rem; border-top: 1px solid var(--line); }
 .chat-in .inp { flex: 1; min-width: 0; }

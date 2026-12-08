@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from dataclasses import dataclass
 
 from app.config import load_config
@@ -31,7 +32,7 @@ from app.providers import LLMProvider
 from app.question_fallback import fallback_draft
 from app.question_generation import QuestionGenerationError, QuestionGenerator
 from app.records import records_for_learner, save_answer
-from app.tutor import Tutor, TutorError, fallback_hint
+from app.tutor import Tutor, TutorError, TutorLeak, fallback_hint
 from app.tutor_messages import TutorMessage, messages_for, save_message
 
 
@@ -187,20 +188,12 @@ class Coordinator:
         history = messages_for(learner_id, question.id)
         text = (message or "").strip()
 
-        if not text and history and history[-1].role == "tutor":
-            last = history[-1]
-            return TutorExchange(reply=last.text, degraded=last.degraded)
-
-        if text:
-            save_message(
-                TutorMessage(
-                    learner_id=learner_id,
-                    question_id=question.id,
-                    knowledge_point_id=point.id,
-                    role="learner",
-                    text=text,
-                )
-            )
+        if not text:
+            replay = self._replay_last_reply(history)
+            if replay is not None:
+                return replay
+        else:
+            self._save_learner_message(learner_id, point, question, text)
 
         try:
             reply = Tutor(self._provider).reply(point, question, history, text)
@@ -209,13 +202,107 @@ class Coordinator:
         else:
             reply_text, degraded = reply.text, reply.degraded
 
+        return self._save_tutor_message(learner_id, point, question, reply_text, degraded)
+
+    def stream_tutor(
+        self, learner_id: str, message: str | None, question_id: str | None = None
+    ) -> Generator[str, None, TutorExchange]:
+        """答疑（流式）：规则与 ``ask_tutor`` 同一套，回复改成逐片给出（#4）。
+
+        题目解析在本方法里同步完成——找不到题当场抛 ``UnknownQuestion``，HTTP
+        层才能回 404，而不是先开一条 SSE 再在里面报错。真正的取流、泄题护栏
+        与落库在返回的生成器里进行，所以本方法本身不是生成器函数。
+
+        生成器正常结束时的返回值（``StopIteration.value``）就是这次答疑的最终
+        结果：完整正文与是否降级。客户端应当以它为准——中途泄题时前面的分片
+        会被丢弃、换成兜底提示。
+
+        学习者中途关掉页面（生成器被关闭）时回复不落库：宁可让这半句不存在，
+        也不把一句被截断的讲解留在历史里。
+        """
+        question = self._question_for(learner_id, question_id)
+        point = self._points[question.knowledge_point.id]
+        history = messages_for(learner_id, question.id)
+        return self._stream_reply(learner_id, point, question, history, (message or "").strip())
+
+    def _stream_reply(
+        self,
+        learner_id: str,
+        point: KnowledgePointNode,
+        question: Question,
+        history: list[TutorMessage],
+        text: str,
+    ) -> Generator[str, None, TutorExchange]:
+        """流式答疑的生成器本体：分片照发，收尾落库，降级换成兜底提示。
+
+        ``text`` 为空且最后一条已是 Tutor 回复时，把那条回复原样再放一遍、
+        不调 provider——与 ``ask_tutor`` 的幂等一致，刷新页面不会重复生成。
+        """
+        if not text:
+            replay = self._replay_last_reply(history)
+            if replay is not None:
+                yield replay.reply
+                return replay
+        else:
+            self._save_learner_message(learner_id, point, question, text)
+
+        chunks: list[str] = []
+        degraded = False
+        try:
+            for chunk in Tutor(self._provider).stream(point, question, history, text):
+                chunks.append(chunk)
+                yield chunk
+        except (TutorError, TutorLeak):
+            # 一片都没发出去（provider 故障）或中途泄题，都换成确定性兜底提示：
+            # 前者学习者本来就没看到内容，后者看到的是被截断的半句，都会被告知
+            # 这是备用提示（degraded），前端以 done 里的正文替换已收到的分片。
+            degraded = True
+            chunks = [fallback_hint(point.example.stem, question.stem)]
+            yield chunks[0]
+
+        return self._save_tutor_message(learner_id, point, question, "".join(chunks), degraded)
+
+    def _replay_last_reply(self, history: list[TutorMessage]) -> TutorExchange | None:
+        """空消息进来时的幂等：最后一条已是 Tutor 回复就原样返回它，不调 provider。
+
+        答错后前端会自动请一次引导，界面刷新、连点都可能再触发一次；没有这道
+        闸，每次都会重新生成一段话，历史里就会堆出好几条自动提示。
+        """
+        if history and history[-1].role == "tutor":
+            last = history[-1]
+            return TutorExchange(reply=last.text, degraded=last.degraded)
+        return None
+
+    def _save_learner_message(
+        self, learner_id: str, point: KnowledgePointNode, question: Question, text: str
+    ) -> None:
+        """把学习者这句话按（学习者, 题目）落库：空消息是自动引导，不落。"""
+        save_message(
+            TutorMessage(
+                learner_id=learner_id,
+                question_id=question.id,
+                knowledge_point_id=point.id,
+                role="learner",
+                text=text,
+            )
+        )
+
+    def _save_tutor_message(
+        self,
+        learner_id: str,
+        point: KnowledgePointNode,
+        question: Question,
+        text: str,
+        degraded: bool,
+    ) -> TutorExchange:
+        """落库 Tutor 的这句回复并返回对外结果；流式与非流式共用一条落库路径。"""
         stored = save_message(
             TutorMessage(
                 learner_id=learner_id,
                 question_id=question.id,
                 knowledge_point_id=point.id,
                 role="tutor",
-                text=reply_text,
+                text=text,
                 degraded=degraded,
             )
         )

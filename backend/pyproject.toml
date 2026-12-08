@@ -9,13 +9,15 @@ description = "自适应 AI 学习系统（小学数学）后端"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.165",
+    # DeepSeek provider 自己就要发 HTTP 请求（complete 与 stream），运行期必需；
+    # 之前只挂在 dev 里，`pip install .` 之后一导入 provider 就会 ImportError。
+    "httpx2",
     "uvicorn[standard]>=0.55",
 ]
 
 [project.optional-dependencies]
 dev = [
-    # starlette.testclient（HTTP 测试缝隙）依赖 httpx2，而非旧名 httpx
-    "httpx2",
+    # 测试只用运行期已有的 httpx2（starlette.testclient 的 HTTP 缝隙），不重复声明
     "mypy>=2.4",
     "pytest>=9",
     "ruff>=0.17",

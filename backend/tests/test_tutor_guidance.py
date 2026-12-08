@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from app.tutor import fallback_hint
-from app.tutor_guidance import reveals_answer
+from app.tutor_guidance import pending_reveal_chars, reveals_answer
 
 ANSWER = 7
 
@@ -57,3 +57,34 @@ def test_fallback_hint_mentions_example_and_question_without_revealing() -> None
     assert "答案是" not in hint
     assert reveals_answer(hint, ANSWER) is False
     assert hint == fallback_hint("2 + 3 = ?", "2 + 5 = ?")
+
+
+@pytest.mark.parametrize(
+    ("reply", "held"),
+    [
+        # 数字可能还没说完：从「答案」起整截都要压住
+        ("这道题很简单，答案", 2),
+        ("这道题很简单，答案是 1", 5),
+        ("结果就是", 4),
+        ("所以等于 15", 5),
+        ("正确答案是：７", 7),
+    ],
+)
+def test_trailing_reveal_is_held_back(reply: str, held: int) -> None:
+    """流式下末尾「正在报数」的那一截要被识别出来（长度含数字），先压住不发。"""
+    assert pending_reveal_chars(reply) == held
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "把 7 拆成 3 和 4，你觉得先加哪个？",
+        "先算 2 + 5，再看看下一步。",
+        "答案是 15。",  # 已经收完（末尾不是数字），不需要再压
+        "答案不是 7 哦，再想想。",
+        "",
+    ],
+)
+def test_finished_or_plain_text_is_not_held_back(reply: str) -> None:
+    """收完的句子、以及普通引导里的数字都不压——压住只会让回复卡顿。"""
+    assert pending_reveal_chars(reply) == 0
