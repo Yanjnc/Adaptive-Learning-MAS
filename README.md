@@ -190,6 +190,7 @@ frontend/
   src/learner.ts            匿名学习者 ID（localStorage）
 docs/
   adr/0001-…                手写编排 / provider 解耦的决策
+  adr/0002-…                移除 Element Plus、UI 组件全部手写的决策
   agents/                   agent 协作约定（工单、triage、领域文档）
 GLOSSARY.md                 领域词汇表（写文档与命名先查它）
 start-dev.sh                一键起前后端
@@ -199,13 +200,14 @@ start-dev.sh                一键起前后端
 
 - [`GLOSSARY.md`](GLOSSARY.md)：领域用语，文档与代码命名以此为准
 - [`docs/adr/0001-handwritten-agent-orchestration.md`](docs/adr/0001-handwritten-agent-orchestration.md)：为什么手写编排、为什么 provider 要解耦
+- [`docs/adr/0002-remove-element-plus-handwritten-ui.md`](docs/adr/0002-remove-element-plus-handwritten-ui.md)：为什么移除 Element Plus、UI 组件全部手写
 - [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)、[`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)、[`docs/agents/domain.md`](docs/agents/domain.md)：agent 协作与工单约定
 - `AGENTS.md`：仓库级协作约定
 - `.scratch/adaptive-math-tutor/spec.md` 与 `.scratch/adaptive-math-tutor/issues/01…14-*.md`：规格与工单（本地设计材料，未纳入版本库）
 
 ## 演示范围规格验收对照
 
-对照 `.scratch/adaptive-math-tutor/spec.md` 的 User Stories 1–12（演示范围，13–21 属完整范围）：
+对照 `.scratch/adaptive-math-tutor/spec.md` 的 User Stories 1–12（演示范围，13–31 属完整范围）：
 
 | # | 验收标准 | 现状 | 落点 |
 | --- | --- | --- | --- |
