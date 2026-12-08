@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-
 import type { FontScale } from '../fontScale'
 import { FONT_OPTIONS } from '../fontScale'
-import { getLearnerId } from '../learner'
+import { forgetLearner, getLearnerId, shortLearnerId } from '../learner'
 
 const props = defineProps<{ fontScale: FontScale }>()
 
@@ -11,18 +9,16 @@ const emit = defineEmits<{ 'set-font': [scale: FontScale] }>()
 
 const learnerId = getLearnerId()
 
-const shortLearnerId = computed(() => `${learnerId.slice(0, 6)}…${learnerId.slice(-4)}`)
-
 /**
  * 换一位新学习者：只清掉本地的匿名 ID，刷新后系统会发一个新的。
  * 服务端按匿名 ID 保存的旧记录不会删除，只是这台浏览器再也找不回它，所以确认框要把这点说清。
  */
-function forgetLearner(): void {
+function resetLearner(): void {
   const confirmed = window.confirm(
     '要换一位新学习者吗？这台浏览器会忘记当前的匿名 ID，从头开始练习；之前的进度找不回来。',
   )
   if (!confirmed) return
-  localStorage.removeItem('learnerId')
+  forgetLearner()
   window.location.reload()
 }
 </script>
@@ -35,7 +31,7 @@ function forgetLearner(): void {
     <div class="blk">
       <header>🔤 字号</header>
       <div class="blk-body row">
-        <div class="seg">
+        <div class="seg" role="group" aria-label="字号">
           <button
             v-for="option in FONT_OPTIONS"
             :key="option.value"
@@ -53,8 +49,8 @@ function forgetLearner(): void {
     <div class="blk">
       <header>🗂 数据</header>
       <div class="blk-body row">
-        <span class="tiny">我的匿名 ID：<code>{{ shortLearnerId }}</code></span>
-        <button class="btn danger" type="button" @click="forgetLearner">清空本地数据</button>
+        <span class="tiny">我的匿名 ID：<code>{{ shortLearnerId(learnerId) }}</code></span>
+        <button class="btn danger" type="button" @click="resetLearner">清空本地数据</button>
       </div>
     </div>
   </section>

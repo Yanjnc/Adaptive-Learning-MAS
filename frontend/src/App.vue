@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 
 import { applyFontScale, FONT_OPTIONS, loadFontScale, type FontScale } from './fontScale'
-import { getLearnerId } from './learner'
+import { getLearnerId, shortLearnerId } from './learner'
 import AnalyticsView from './views/AnalyticsView.vue'
 import PracticeView from './views/PracticeView.vue'
 import SettingsView from './views/SettingsView.vue'
@@ -52,8 +52,6 @@ function setFont(scale: FontScale): void {
   fontScale.value = scale
   applyFontScale(scale)
 }
-
-const shortLearnerId = computed(() => `${learnerId.slice(0, 6)}…${learnerId.slice(-4)}`)
 </script>
 
 <template>
@@ -82,7 +80,7 @@ const shortLearnerId = computed(() => `${learnerId.slice(0, 6)}…${learnerId.sl
         </button>
       </nav>
       <div class="side-foot">
-        <span class="tiny side-label side-text">匿名 ID：{{ shortLearnerId }}</span>
+        <span class="tiny side-label side-text">匿名 ID：{{ shortLearnerId(learnerId) }}</span>
       </div>
     </aside>
 
@@ -91,7 +89,7 @@ const shortLearnerId = computed(() => `${learnerId.slice(0, 6)}…${learnerId.sl
         <button class="icon-btn" type="button" title="收起/展开侧栏" @click="collapsed = !collapsed">☰</button>
         <h1>{{ TITLES[view] }}</h1>
         <div class="spacer"></div>
-        <div class="seg">
+        <div class="seg" role="group" aria-label="字号">
           <button
             v-for="option in FONT_OPTIONS"
             :key="option.value"

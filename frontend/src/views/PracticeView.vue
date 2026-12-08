@@ -1,12 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
+import { MASTERY_THRESHOLD, fetchProgress, masteryPercent, type KnowledgePoint, type Progress } from '../api'
 import { getLearnerId } from '../learner'
-
-interface KnowledgePoint {
-  id: string
-  name: string
-}
 
 type Difficulty = 'low' | 'medium' | 'high'
 
@@ -27,20 +23,6 @@ interface Example {
 
 interface Feedback {
   correct: boolean
-}
-
-interface MasteryEntry {
-  knowledge_point: KnowledgePoint
-  /** 0–1 的滑动窗口正确率；null 表示还没练过、没有估计。 */
-  mastery: number | null
-}
-
-interface Progress {
-  knowledge_point: KnowledgePoint
-  mastered_points: number
-  total_points: number
-  completed: boolean
-  mastery: MasteryEntry[]
 }
 
 type TutorRole = 'learner' | 'tutor'
@@ -233,11 +215,7 @@ async function loadExample(pointId: string): Promise<void> {
 
 async function loadProgress(): Promise<void> {
   try {
-    const response = await fetch('/api/progress', {
-      headers: { 'X-Learner-Id': learnerId },
-    })
-    if (!response.ok) throw new Error(`加载进度失败（${response.status}）`)
-    progress.value = (await response.json()) as Progress
+    progress.value = await fetchProgress(learnerId)
   } catch (caught) {
     progressError.value = caught instanceof Error ? caught.message : '加载进度失败'
   }
@@ -293,6 +271,8 @@ async function loadTutorHistory(): Promise<void> {
       headers: { 'X-Learner-Id': learnerId },
     })
     if (!response.ok) throw new Error(`加载对话失败（${response.status}）`)
+    // 重拉会替换整段对话数组：先停掉正在播放的模拟流式，别让下标错位到另一条消息上。
+    stopStream()
     tutorMessages.value = (await response.json()) as TutorMessage[]
     tutorError.value = ''
     await scrollTutorToBottom()
@@ -342,10 +322,6 @@ async function scrollTutorToBottom(): Promise<void> {
   const log = tutorLog.value
   if (log !== null) log.scrollTop = log.scrollHeight
 }
-
-function masteryPercent(mastery: number): number {
-  return Math.round(mastery * 100)
-}
 </script>
 
 <template>
@@ -367,6 +343,7 @@ function masteryPercent(mastery: number): number {
 
     <div class="layout2">
       <div class="col-main">
+        <!-- 折叠用原生 <details> 而非 ADR-0002 原定的 Vue transition：开合与键盘语义浏览器内建，可访问性更好。 -->
         <details
           v-if="exampleReady && (example || exampleMissing)"
           class="blk"
@@ -438,7 +415,7 @@ function masteryPercent(mastery: number): number {
           <summary>📊 看板摘要</summary>
           <div class="blk-body">
             <template v-if="currentMastery !== null">
-              当前知识点掌握度 <b>{{ masteryPercent(currentMastery) }}%</b>（达标线 80%）
+              当前知识点掌握度 <b>{{ masteryPercent(currentMastery) }}%</b>（达标线 {{ masteryPercent(MASTERY_THRESHOLD) }}%）
               <div class="summary-bar"><i :style="{ width: masteryPercent(currentMastery) + '%' }"></i><span class="mark"></span></div>
               <button class="link-btn" type="button" @click="emit('navigate', 'analytics')">查看学习分析 →</button>
             </template>

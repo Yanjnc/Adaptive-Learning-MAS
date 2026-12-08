@@ -51,6 +51,7 @@ code { font-family: ui-monospace, monospace; font-size: 0.9em; }
 .blk > summary {
   list-style: none;
   padding: 0.625rem 0.875rem;
+  min-height: 2.75rem; /* 触控目标 ≥44px（spec 决策 14），与输入框/按钮同一下限 */
   cursor: pointer;
   font-weight: 600;
   font-size: var(--meta2);
@@ -93,7 +94,7 @@ code { font-family: ui-monospace, monospace; font-size: 0.9em; }
 .btn.danger { background: #fff; color: var(--bad-t); border: 1px solid var(--line); }
 .btn:disabled { cursor: default; opacity: 0.6; }
 /* 长得像链接的按钮（如「查看学习分析 →」）：是导航动作，用按钮才能用键盘触发。 */
-.link-btn { background: none; border: none; padding: 0; color: var(--blue); cursor: pointer; font: inherit; text-decoration: none; }
+.link-btn { background: none; border: none; padding: 0; min-height: 2.75rem; display: inline-flex; align-items: center; color: var(--blue); cursor: pointer; font: inherit; text-decoration: none; }
 .link-btn:hover { text-decoration: underline; }
 
 .inp { border: 1px solid var(--line); border-radius: var(--r); padding: 0.5625rem 0.75rem; font-size: var(--meta2); color: var(--text); background: #fff; min-height: 2.75rem; }
@@ -107,6 +108,7 @@ code { font-family: ui-monospace, monospace; font-size: 0.9em; }
 /* —— 掌握度条形 —— */
 .bar { height: 0.5rem; background: var(--line); border-radius: 0.25rem; position: relative; flex: 1; min-width: 5rem; }
 .bar > i { position: absolute; inset: 0 auto 0 0; background: var(--text); border-radius: 0.25rem; transition: width 0.2s; }
+/* 达标线竖线：80% 与 src/api.ts 的 MASTERY_THRESHOLD 同源（权威值在后端 config.json） */
 .bar > .mark { position: absolute; left: 80%; top: -0.1875rem; bottom: -0.1875rem; width: 2px; background: var(--text3); }
 
 /* —— 文字层级 —— */

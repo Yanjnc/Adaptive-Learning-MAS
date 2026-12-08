@@ -1,54 +1,26 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 
+import { fetchProgress, MASTERY_THRESHOLD, masteryPercent, type Progress } from '../api'
 import { getLearnerId } from '../learner'
-
-interface KnowledgePoint {
-  id: string
-  name: string
-}
-
-interface MasteryEntry {
-  knowledge_point: KnowledgePoint
-  /** 0–1 的滑动窗口正确率；null 表示还没练过、没有估计。 */
-  mastery: number | null
-}
-
-interface Progress {
-  knowledge_point: KnowledgePoint
-  mastered_points: number
-  total_points: number
-  completed: boolean
-  mastery: MasteryEntry[]
-}
 
 const learnerId = getLearnerId()
 const progress = ref<Progress | null>(null)
 const error = ref('')
 
-onMounted(load)
-
-async function load(): Promise<void> {
+onMounted(async () => {
   try {
-    const response = await fetch('/api/progress', {
-      headers: { 'X-Learner-Id': learnerId },
-    })
-    if (!response.ok) throw new Error(`加载进度失败（${response.status}）`)
-    progress.value = (await response.json()) as Progress
+    progress.value = await fetchProgress(learnerId)
     error.value = ''
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '加载进度失败'
   }
-}
-
-function masteryPercent(mastery: number): number {
-  return Math.round(mastery * 100)
-}
+})
 
 const headerLine = computed(() => {
   if (progress.value === null) return ''
   const p = progress.value
-  return `已掌握 ${p.mastered_points} / ${p.total_points} 个知识点 · 正在学：${p.knowledge_point.name} · 达标线 80%（竖线）`
+  return `已掌握 ${p.mastered_points} / ${p.total_points} 个知识点 · 正在学：${p.knowledge_point.name} · 达标线 ${masteryPercent(MASTERY_THRESHOLD)}%`
 })
 </script>
 
