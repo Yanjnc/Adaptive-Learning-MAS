@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.coordinator import LearningProgress, TutorExchange
 from app.models import AnswerRecord, Difficulty, Question
@@ -194,3 +194,54 @@ class AnswerRecordOut(BaseModel):
             correct=record.correct,
             answered_at=record.answered_at,
         )
+
+
+# —— 账号体系（#5）——
+
+
+class CredentialsIn(BaseModel):
+    """注册/登录共用：账号名与明文口令只在请求体里走一趟，落库前即哈希。"""
+
+    username: str = Field(min_length=2, max_length=32)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class LearnerAuthOut(BaseModel):
+    """学习者注册/登录成功：ID 就是原匿名 ID，邀请码只给本人看。"""
+
+    learner_id: str
+    username: str
+    invite_code: str
+
+
+class LearnerSessionOut(BaseModel):
+    """当前学习者身份：未注册时只有匿名 ID，注册后才带账号与邀请码。"""
+
+    registered: bool
+    learner_id: str
+    username: str | None = None
+    invite_code: str | None = None
+
+
+class GuideAuthOut(BaseModel):
+    """指导者注册/登录成功：会话放在 Cookie 里，响应只回账号名。"""
+
+    username: str
+
+
+class InviteCodeIn(BaseModel):
+    """指导者添加学习者时输入的 6 位邀请码。"""
+
+    invite_code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class BoundLearnerOut(BaseModel):
+    """指导者端「添加学习者」列表里的一条：绑定信息 + 一点点进度摘要。"""
+
+    learner_id: str
+    username: str
+    invite_code: str
+    bound_at: str
+    current_knowledge_point: KnowledgePointOut
+    mastered_points: int
+    total_points: int
