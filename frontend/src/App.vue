@@ -1,534 +1,236 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 
-import { getLearnerId } from './learner'
+import { applyFontScale, FONT_OPTIONS, loadFontScale, type FontScale } from './fontScale'
+import { getLearnerId, shortLearnerId } from './learner'
+import AnalyticsView from './views/AnalyticsView.vue'
+import PracticeView from './views/PracticeView.vue'
+import SettingsView from './views/SettingsView.vue'
 
-interface KnowledgePoint {
-  id: string
-  name: string
+type ViewId = 'practice' | 'analytics' | 'tasks' | 'messages' | 'settings' | 'auth'
+
+interface NavItem {
+  id: ViewId
+  icon: string
+  label: string
+  phase?: string
 }
 
-interface Question {
-  id: string
-  knowledge_point: KnowledgePoint
-  stem: string
-  difficulty: Difficulty
-  /** 这道题是否出自降级路径（LLM 不可用时的例题变形）；true 时界面统一提示备用题。 */
-  degraded: boolean
+/** 学习者端侧栏（spec 实现决策 14）：任务/留言/登录注册属完整范围，先占位标明。 */
+const NAV: NavItem[] = [
+  { id: 'practice', icon: '✏️', label: '练习' },
+  { id: 'analytics', icon: '📊', label: '学习分析' },
+  { id: 'tasks', icon: '✅', label: '任务', phase: '完整范围' },
+  { id: 'messages', icon: '💬', label: '留言', phase: '完整范围' },
+  { id: 'settings', icon: '⚙️', label: '设置' },
+  { id: 'auth', icon: '🔑', label: '登录 / 注册', phase: '完整范围' },
+]
+
+const TITLES: Record<ViewId, string> = {
+  practice: '练习',
+  analytics: '学习分析',
+  tasks: '任务',
+  messages: '留言',
+  settings: '设置',
+  auth: '登录 / 注册',
 }
 
-interface Example {
-  knowledge_point: KnowledgePoint
-  stem: string
-  explanation: string
+const PLACEHOLDERS: Partial<Record<ViewId, { issue: string; note: string }>> = {
+  tasks: { issue: '#7', note: '指导者布置的学习任务与完成进度，完整范围交付。' },
+  messages: { issue: '#7', note: '收到指导者的留言（只读），完整范围交付。' },
+  auth: { issue: '#5', note: '可选注册绑定匿名进度、跨设备续学，完整范围交付。' },
 }
 
-type Difficulty = 'low' | 'medium' | 'high'
-
-interface Feedback {
-  correct: boolean
-}
-
-interface MasteryEntry {
-  knowledge_point: KnowledgePoint
-  /** 0–1 的滑动窗口正确率；null 表示还没练过、没有估计。 */
-  mastery: number | null
-}
-
-interface Progress {
-  knowledge_point: KnowledgePoint
-  mastered_points: number
-  total_points: number
-  completed: boolean
-  mastery: MasteryEntry[]
-}
-
-type TutorRole = 'learner' | 'tutor'
-
-interface TutorMessage {
-  role: TutorRole
-  text: string
-  degraded: boolean
-  created_at: string
-}
-
-const difficultyLabels: Record<Difficulty, string> = {
-  low: '低',
-  medium: '中',
-  high: '高',
-}
-
-/**
- * 兜底提示的统一文案：出题降级与答疑降级共用一套呈现（同一处常量、同一套样式、
- * 同一语气），只分别说清是哪一端暂时连不上。改动降级措辞只改这里。
- */
-const DEGRADED_NOTES = {
-  question: 'AI 出题暂时连不上，先给你一道例题变式，练习照常继续。',
-  tutor: 'AI 讲解暂时连不上，先给你一条备用提示。',
-} as const
-
+const view = ref<ViewId>('practice')
+const collapsed = ref(false)
+const fontScale = ref<FontScale>(loadFontScale())
 const learnerId = getLearnerId()
-const question = ref<Question | null>(null)
-const example = ref<Example | null>(null)
-/** 例题只是练习前的辅助：取不到就安静提示，绝不挡住练习。 */
-const exampleMissing = ref(false)
-/** 已经取到例题的知识点：同一知识点不重复拉取，换点才重取。 */
-let examplePointId = ''
-const progress = ref<Progress | null>(null)
-const answer = ref('')
-const feedback = ref<Feedback | null>(null)
-const error = ref('')
-const progressError = ref('')
-const tutorMessages = ref<TutorMessage[]>([])
-const tutorDraft = ref('')
-const tutorError = ref('')
-const tutorBusy = ref(false)
-/** 提交中：防连点/回车把同一道题写成两条记录，判分与连对计数会因此错位。 */
-const submitting = ref(false)
-const tutorLog = ref<HTMLElement | null>(null)
-const feedbackTitle = computed(() => (feedback.value?.correct ? '答对啦！' : '再想想看'))
-const feedbackType = computed(() => (feedback.value?.correct ? 'success' : 'warning'))
-const difficultyText = computed(() => {
-  if (question.value === null) return ''
-  return `难度：${difficultyLabels[question.value.difficulty]}`
-})
-const positionText = computed(() => {
-  if (progress.value === null) return ''
-  if (progress.value.completed) return '全部知识点都练完啦'
-  const point = progress.value.knowledge_point
-  return `正在学：${point.name}（已掌握 ${progress.value.mastered_points} / ${progress.value.total_points} 个）`
-})
-/** 已经有兜底回复时提示一次，避免每条降级消息都刷一句。 */
-const degradedVisible = computed(() => tutorMessages.value.some((entry) => entry.degraded))
 
-onMounted(async () => {
-  await loadQuestion()
-  await loadProgress()
-  await loadTutorHistory()
-})
+onMounted(() => applyFontScale(fontScale.value))
 
-async function loadQuestion(): Promise<void> {
-  try {
-    const response = await fetch('/api/question', {
-      headers: { 'X-Learner-Id': learnerId },
-    })
-    if (!response.ok) throw new Error(`加载题目失败（${response.status}）`)
-    const loaded = (await response.json()) as Question
-    question.value = loaded
-    error.value = ''
-    // 题目换了知识点（答对推进/答错降档换点）例题要跟着换；同点只拉一次。
-    await loadExample(loaded.knowledge_point.id)
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : '加载题目失败'
-  }
-}
-
-/** 取当前知识点的例题讲解；失败保持安静，不影响练习。 */
-async function loadExample(pointId: string): Promise<void> {
-  if (pointId === examplePointId) return
-  example.value = null
-  exampleMissing.value = false
-  try {
-    const response = await fetch('/api/example', {
-      headers: { 'X-Learner-Id': learnerId },
-    })
-    if (!response.ok) throw new Error(`加载例题失败（${response.status}）`)
-    const loaded = (await response.json()) as Example
-    // 请求途中可能已换点：只认仍在练的那个知识点的例题。
-    if (question.value?.knowledge_point.id !== pointId) return
-    example.value = loaded
-    examplePointId = pointId
-  } catch {
-    if (question.value?.knowledge_point.id === pointId) exampleMissing.value = true
-  }
-}
-
-async function loadProgress(): Promise<void> {
-  try {
-    const response = await fetch('/api/progress', {
-      headers: { 'X-Learner-Id': learnerId },
-    })
-    if (!response.ok) throw new Error(`加载进度失败（${response.status}）`)
-    progress.value = (await response.json()) as Progress
-  } catch (caught) {
-    progressError.value = caught instanceof Error ? caught.message : '加载进度失败'
-  }
-}
-
-async function submitAnswer(): Promise<void> {
-  // 空答案不提交：服务端会判错并降档，学习者却以为自己还没答。
-  if (submitting.value || answer.value.trim() === '') return
-  submitting.value = true
-  feedback.value = null
-  error.value = ''
-  const previousQuestionId = question.value?.id
-  try {
-    const response = await fetch('/api/answers', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Learner-Id': learnerId,
-      },
-      body: JSON.stringify({ answer: answer.value }),
-    })
-    if (!response.ok) throw new Error(`提交失败（${response.status}）`)
-    feedback.value = (await response.json()) as Feedback
-    answer.value = ''
-    // 掌握度与难度档刚被更新：取下一道题，进度视图跟着刷新。
-    await Promise.all([loadQuestion(), loadProgress()])
-    // 题目变了（答对推进或答错降档换题）就换一段对话；同一道题则接着聊。
-    if (question.value?.id !== previousQuestionId) await loadTutorHistory()
-    // 答错了自动请 Tutor 引导一次；答对不打扰。
-    if (!feedback.value.correct) await askTutor('')
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : '提交失败'
-  } finally {
-    submitting.value = false
-  }
-}
-
-async function loadTutorHistory(): Promise<void> {
-  try {
-    const response = await fetch('/api/tutor', {
-      headers: { 'X-Learner-Id': learnerId },
-    })
-    if (!response.ok) throw new Error(`加载对话失败（${response.status}）`)
-    tutorMessages.value = (await response.json()) as TutorMessage[]
-    tutorError.value = ''
-    await scrollTutorToBottom()
-  } catch (caught) {
-    tutorError.value = caught instanceof Error ? caught.message : '加载对话失败'
-  }
-}
-
-async function askTutor(message: string): Promise<void> {
-  const text = message.trim()
-  tutorError.value = ''
-  tutorBusy.value = true
-  try {
-    const response = await fetch('/api/tutor', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Learner-Id': learnerId,
-      },
-      body: JSON.stringify({ message: text }),
-    })
-    if (!response.ok) throw new Error(`提问失败（${response.status}）`)
-    // 空消息进入是幂等的：重拉历史比本地追加更可靠，也不会重复自动提示。
-    await loadTutorHistory()
-  } catch (caught) {
-    tutorError.value = caught instanceof Error ? caught.message : '提问失败'
-  } finally {
-    tutorBusy.value = false
-  }
-}
-
-async function sendTutorMessage(): Promise<void> {
-  if (tutorBusy.value || tutorDraft.value.trim() === '') return
-  const message = tutorDraft.value
-  tutorDraft.value = ''
-  await askTutor(message)
-}
-
-async function scrollTutorToBottom(): Promise<void> {
-  await nextTick()
-  const log = tutorLog.value
-  if (log !== null) log.scrollTop = log.scrollHeight
-}
-
-function masteryPercent(mastery: number): number {
-  return Math.round(mastery * 100)
+function setFont(scale: FontScale): void {
+  fontScale.value = scale
+  applyFontScale(scale)
 }
 </script>
 
 <template>
-  <main class="page">
-    <el-card v-if="example || exampleMissing" class="example-card">
-      <template #header>
-        <div class="header">
-          <span>练习前先看例题</span>
-          <span v-if="example" class="knowledge-point">{{ example.knowledge_point.name }}</span>
-        </div>
-      </template>
+  <div class="app" :class="{ collapsed }">
+    <aside class="sidebar">
+      <button class="side-ident" type="button" @click="view = 'settings'">
+        <span class="avatar">🙂</span>
+        <span class="side-label side-text">
+          <b>匿名学习者</b><br />
+          <span class="tiny">点击进入设置</span>
+        </span>
+      </button>
+      <nav class="side-nav">
+        <button
+          v-for="item in NAV"
+          :key="item.id"
+          class="side-item"
+          :class="{ active: view === item.id }"
+          type="button"
+          :aria-current="view === item.id ? 'page' : undefined"
+          @click="view = item.id"
+        >
+          <span class="ic">{{ item.icon }}</span>
+          <span class="side-label side-text">{{ item.label }}</span>
+          <span v-if="item.phase" class="phase side-label side-text">{{ item.phase }}</span>
+        </button>
+      </nav>
+      <div class="side-foot">
+        <span class="tiny side-label side-text">匿名 ID：{{ shortLearnerId(learnerId) }}</span>
+      </div>
+    </aside>
 
-      <template v-if="example">
-        <p class="example-stem">{{ example.stem }}</p>
-        <p class="example-explanation">{{ example.explanation }}</p>
-      </template>
-      <p v-else class="example-missing">例题暂时取不到，直接做下面的题吧。</p>
-    </el-card>
-
-    <el-card class="practice">
-      <template #header>
-        <div class="header">
-          <span>数学练习</span>
-          <span v-if="question" class="knowledge-point">
-            {{ question.knowledge_point.name }} · {{ difficultyText }}
-          </span>
-        </div>
-      </template>
-
-      <p v-if="error" class="error">{{ error }}</p>
-      <p v-else-if="!question" class="loading">正在加载题目…</p>
-
-      <template v-else-if="question">
-        <p v-if="question.degraded" class="degraded-note">{{ DEGRADED_NOTES.question }}</p>
-        <p class="stem">{{ question.stem }}</p>
-        <div class="answer-row">
-          <el-input
-            v-model="answer"
-            size="large"
-            placeholder="输入你的答案"
-            @keyup.enter="submitAnswer"
-          />
-          <el-button
-            type="primary"
-            size="large"
-            :loading="submitting"
-            :disabled="submitting || answer.trim() === ''"
-            @click="submitAnswer"
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn" type="button" title="收起/展开侧栏" @click="collapsed = !collapsed">☰</button>
+        <h1>{{ TITLES[view] }}</h1>
+        <div class="spacer"></div>
+        <div class="seg" role="group" aria-label="字号">
+          <button
+            v-for="option in FONT_OPTIONS"
+            :key="option.value"
+            type="button"
+            :class="{ on: fontScale === option.value }"
+            @click="setFont(option.value)"
           >
-            提交答案
-          </el-button>
+            {{ option.label }}
+          </button>
         </div>
-        <el-alert
-          v-if="feedback"
-          class="feedback"
-          :title="feedbackTitle"
-          :type="feedbackType"
-          show-icon
-        />
-      </template>
-    </el-card>
+      </header>
 
-    <el-card v-if="question" class="tutor-card">
-      <template #header>
-        <div class="header">
-          <span>Tutor 小助手 — 引导你想出答案，不直接告诉你</span>
-        </div>
-      </template>
-
-      <p v-if="degradedVisible" class="degraded-note">{{ DEGRADED_NOTES.tutor }}</p>
-
-      <div ref="tutorLog" class="tutor-log">
-        <p v-if="tutorMessages.length === 0" class="tutor-empty">
-          算错了也没关系——答错会自动请你提问，你也可以在这里说说卡在哪一步。
-        </p>
-        <div
-          v-for="(entry, index) in tutorMessages"
-          :key="index"
-          class="bubble-row"
-          :class="entry.role"
-        >
-          <span class="bubble" :class="entry.role">{{ entry.text }}</span>
-        </div>
+      <div class="content">
+        <PracticeView v-if="view === 'practice'" @navigate="view = $event" />
+        <AnalyticsView v-else-if="view === 'analytics'" />
+        <SettingsView v-else-if="view === 'settings'" :font-scale="fontScale" @set-font="setFont" />
+        <section v-else class="placeholder">
+          <div class="page-title">{{ TITLES[view] }}</div>
+          <div class="callout tip">
+            <span class="ci">💡</span>
+            <div>
+              {{ PLACEHOLDERS[view]?.note }}（对应 issue {{ PLACEHOLDERS[view]?.issue }}）
+            </div>
+          </div>
+        </section>
       </div>
-
-      <p v-if="tutorError" class="error">{{ tutorError }}</p>
-
-      <div class="tutor-input-row">
-        <el-input
-          v-model="tutorDraft"
-          size="large"
-          placeholder="说说你卡在哪一步"
-          :disabled="tutorBusy"
-          @keyup.enter="sendTutorMessage"
-        />
-        <el-button
-          type="primary"
-          size="large"
-          plain
-          :loading="tutorBusy"
-          @click="sendTutorMessage"
-        >
-          发送
-        </el-button>
-      </div>
-    </el-card>
-
-    <el-card class="progress-card">
-      <template #header><span>我的进度</span></template>
-
-      <p v-if="progressError" class="error">{{ progressError }}</p>
-      <p v-else-if="!progress" class="loading">正在加载进度…</p>
-
-      <template v-else>
-        <p class="position">{{ positionText }}</p>
-        <div
-          v-for="entry in progress.mastery"
-          :key="entry.knowledge_point.id"
-          class="mastery-row"
-        >
-          <span class="mastery-name">{{ entry.knowledge_point.name }}</span>
-          <el-progress
-            v-if="entry.mastery !== null"
-            class="mastery-bar"
-            :percentage="masteryPercent(entry.mastery)"
-          />
-          <span v-else class="mastery-empty">还没练过</span>
-        </div>
-      </template>
-    </el-card>
-  </main>
+    </main>
+  </div>
 </template>
 
 <style scoped>
-.page {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 48px 16px;
-}
+.app { display: flex; min-height: 100vh; }
 
-.example-card,
-.practice,
-.tutor-card,
-.progress-card {
-  width: min(560px, 100%);
-}
-
-.practice,
-.tutor-card,
-.progress-card {
-  margin-top: 20px;
-}
-
-.example-stem {
-  font-size: 24px;
-  text-align: center;
-  margin: 8px 0 16px;
-}
-
-.example-explanation {
-  color: #606266;
-  line-height: 1.7;
-  margin: 0;
-  white-space: pre-wrap;
-}
-
-.example-missing {
-  color: #909399;
-  margin: 0;
-}
-
-.header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.knowledge-point {
-  color: #909399;
-  font-size: 14px;
-}
-
-.stem {
-  font-size: 28px;
-  text-align: center;
-  margin: 24px 0 32px;
-}
-
-.answer-row {
-  display: flex;
-  gap: 12px;
-}
-
-.feedback {
-  margin-top: 20px;
-}
-
-.degraded-note {
-  margin: 0 0 4px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: #fdf6ec;
-  color: #b88230;
-  font-size: 13px;
-}
-
-.tutor-log {
-  max-height: 280px;
+.sidebar {
+  width: 14.5rem;
+  flex: none;
+  /* 钉在视口内、自己滚动：页面再长，导航与页脚也不跟着内容跑出首屏。 */
+  position: sticky;
+  top: 0;
+  height: 100vh;
   overflow-y: auto;
-  padding: 8px 0 4px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  padding: 0.75rem 0.5rem;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0.125rem;
+  white-space: nowrap;
+  transition: width 0.15s ease;
 }
 
-.tutor-empty {
-  margin: 8px 0;
-  color: #909399;
-  font-size: 13px;
-}
+.app.collapsed .sidebar { width: 3.5rem; }
+.app.collapsed .side-label { display: none; }
 
-.bubble-row {
-  display: flex;
-}
-
-.bubble-row.learner {
-  justify-content: flex-end;
-}
-
-.bubble {
-  display: inline-block;
-  max-width: 85%;
-  padding: 10px 14px;
-  border-radius: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.bubble.tutor {
-  background: #f4f4f5;
-  color: #303133;
-  border-top-left-radius: 2px;
-}
-
-.bubble.learner {
-  background: #ecf5ff;
-  color: #1d3a5f;
-  border-top-right-radius: 2px;
-}
-
-.tutor-input-row {
-  display: flex;
-  gap: 12px;
-  margin-top: 12px;
-}
-
-.position {
-  color: #606266;
-  margin: 0 0 12px;
-}
-
-.mastery-row {
+.side-ident {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem;
+  margin-bottom: 0.5rem;
+  cursor: pointer;
+  border: none;
+  border-radius: var(--r);
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.side-ident:hover { background: var(--hover); }
+.side-ident b { font-size: var(--meta2); font-weight: 600; }
+
+.avatar {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
+  border-radius: var(--r);
+  background: #fff;
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
 }
 
-.mastery-name {
-  flex: 0 0 130px;
-  color: #303133;
-  font-size: 14px;
-}
+.side-nav { display: flex; flex-direction: column; gap: 0.125rem; }
 
-.mastery-bar {
-  flex: 1;
+.side-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border: none;
+  border-radius: var(--r);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  font-size: var(--meta2);
+  color: var(--text);
+  min-height: 2.75rem; /* 触控目标 ≥44px */
 }
+.side-item:hover { background: var(--hover); }
+.side-item.active { background: var(--hover); font-weight: 600; }
+.side-item .ic { width: 1.25rem; text-align: center; flex: none; }
+.side-item .phase { margin-left: auto; font-size: 0.6875rem; color: var(--text3); }
 
-.mastery-empty {
-  color: #909399;
-  font-size: 13px;
+.side-foot { margin-top: auto; border-top: 1px solid var(--line); padding-top: 0.5rem; }
+
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem 1.125rem;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  z-index: 5;
 }
+.topbar h1 { font-size: 1rem; font-weight: 600; margin: 0; }
+.spacer { flex: 1; }
 
-.error {
-  color: #f56c6c;
+.icon-btn {
+  border: none;
+  background: none;
+  font-size: 1rem;
+  cursor: pointer;
+  color: var(--text2);
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--r);
+  min-height: 2.75rem;
+  min-width: 2.75rem;
 }
+.icon-btn:hover { background: var(--hover); }
 
-.loading {
-  color: #909399;
+.content { padding: 1.125rem 1.75rem 3.75rem; max-width: 66.25rem; width: 100%; margin: 0 auto; }
+
+/* 移动端地基（spec 实现决策 14）：768px 以下侧栏收成图标栏，只打地基。 */
+@media (max-width: 768px) {
+  .app:not(.collapsed) .sidebar { width: 3.5rem; }
+  .app:not(.collapsed) .side-label { display: none; }
+  .content { padding: 0.875rem 0.875rem 3.75rem; }
 }
 </style>
