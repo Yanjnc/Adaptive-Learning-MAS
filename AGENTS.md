@@ -4,11 +4,11 @@
 
 ### Issue tracker
 
-Issues and specs live as local markdown files under `.scratch/<feature-slug>/`. See `docs/agents/issue-tracker.md`.
+Work items live as GitHub issues at https://github.com/Yanjnc/Adaptive-Learning-MAS/issues — claim an issue before starting, and close it with a dated comment recording branch, commits and verification. The local markdown files under `.scratch/<feature-slug>/` are a frozen historical archive: read-only, no new local tickets. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-The five canonical triage roles (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) are used as-is. See `docs/agents/triage-labels.md`.
+The five canonical triage roles (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) are used as GitHub labels on the issue tracker. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 

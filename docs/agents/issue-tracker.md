@@ -1,30 +1,24 @@
-# Issue tracker: Local Markdown
+# Issue tracker: GitHub Issues
 
-Issues and specs for this repo live as markdown files in `.scratch/`.
+Work items for this repo live on GitHub: https://github.com/Yanjnc/Adaptive-Learning-MAS/issues
+
+The local markdown files under `.scratch/<feature-slug>/` are a **frozen historical archive** (spec v2.0 plus tickets 01–15 of the adaptive-math-tutor effort). Read them for context; do not create new local tickets and do not reopen archived ones. The spec (`.scratch/adaptive-math-tutor/spec.md`) remains the source of truth for product decisions and is versioned in git — issues reference it rather than duplicate it.
 
 ## Conventions
 
-- One feature per directory: `.scratch/<feature-slug>/`
-- The spec is `.scratch/<feature-slug>/spec.md`
-- Implementation issues are one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01`, never a single combined tickets file
-- Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
-- Comments and conversation history append to the bottom of the file under a `## Comments` heading
+- One work item = one GitHub issue. Dependencies live in the issue body (e.g. "依赖：#1"); title prefixes mark scope: 【演示范围】 or 【完整范围】.
+- Claim before you start: assign yourself and/or leave a comment saying you are taking it. Work happens in a per-ticket worktree (`D:\projects\adaptive-math-tutor-wt\<id>`), never by switching branches under an active checkout.
+- Close with a dated comment recording the branch, the commits and the verification results (which quality gates were run and what they reported). An issue without a closure comment is not done.
+- Quality gates: backend `pytest -q` + `mypy --strict` + `ruff check` + `ruff format --check`; frontend `npm run build`.
 
 ## When a skill says "publish to the issue tracker"
 
-Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
+Create a GitHub issue. `gh` is not installed on this machine — authenticate via `printf "protocol=https\nhost=github.com\n\n" | git credential fill` (the stored PAT works for the REST API) and POST to `https://api.github.com/repos/Yanjnc/Adaptive-Learning-MAS/issues`.
 
 ## When a skill says "fetch the relevant ticket"
 
-Read the file at the referenced path. The user will normally pass the path or the issue number directly.
+Fetch the issue by number from the tracker (REST API as above, or `https://github.com/Yanjnc/Adaptive-Learning-MAS/issues/<n>`). If the user passes a `.scratch/...` path, they mean an archived ticket — read it read-only.
 
 ## Wayfinding operations
 
-Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
-
-- **Map**: `.scratch/<effort>/map.md` (the Notes / Decisions-so-far / Fog body).
-- **Child ticket**: `.scratch/<effort>/issues/NN-<slug>.md`, numbered from `01`, with the question in the body. A `Type:` line records the ticket type (`research`/`prototype`/`grilling`/`task`); a `Status:` line records `claimed`/`resolved`.
-- **Blocking**: a `Blocked by: NN, NN` line near the top. A ticket is unblocked when every file it lists is `resolved`.
-- **Frontier**: scan `.scratch/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
-- **Claim**: set `Status: claimed` and save before any work.
-- **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.
+`/wayfinder` scratch maps stay local: the **map** is `.scratch/<effort>/map.md` and child exploration tickets live at `.scratch/<effort>/issues/NN-<slug>.md` (numbered from `01`, with `Type:` and `Status:` lines, `Blocked by:` edges, resolution appended under `## Answer`). Scratch exploration is not tracked work — promote a conclusion to a GitHub issue when it becomes an actionable work item.
