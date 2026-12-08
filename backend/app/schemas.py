@@ -112,6 +112,14 @@ class QuestionOut(BaseModel):
 
 
 class AnswerIn(BaseModel):
+    """一次作答。
+
+    ``question_id`` 是学习者屏幕上那道题的 ID：判分钉在它上面，出题位已推进
+    （连点、双标签页、停在旧页面作答）时不能再判到新题上，否则会记下学习者
+    没见过的题目快照，答案碰巧相等还会被记成答对。
+    """
+
+    question_id: str
     answer: str
 
 
@@ -122,9 +130,14 @@ class FeedbackOut(BaseModel):
 
 
 class TutorAskIn(BaseModel):
-    """学习者这次想说的话；空字符串表示「我答错了，请自动引导我」。"""
+    """学习者这次想说的话；空字符串表示「我答错了，请自动引导我」。
+
+    ``question_id`` 指向要答疑的那道题：答错后出题位已经推进，缺省会对着
+    学习者还没做的新题答疑，所以前端把刚作答的题传进来；不传就用当前题。
+    """
 
     message: str = ""
+    question_id: str | None = None
 
 
 class TutorReplyOut(BaseModel):

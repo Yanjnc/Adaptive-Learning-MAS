@@ -46,7 +46,11 @@ def test_timeout_exhausts_retries_then_degrades_to_a_valid_question(db_path: Pat
         question = response.json()
         assert question["stem"] != EXAMPLE
         answer = solve_stem(question["stem"])
-        feedback = client.post("/api/answers", headers=HEADERS, json={"answer": str(answer)})
+        feedback = client.post(
+            "/api/answers",
+            headers=HEADERS,
+            json={"question_id": question["id"], "answer": str(answer)},
+        )
 
     assert feedback.json() == {"correct": True}
     assert len(provider.calls) == 3
@@ -66,7 +70,9 @@ def test_bad_output_exhausts_retries_then_degrades(db_path: Path, bad_output: st
         question = response.json()
         assert question["stem"] != EXAMPLE
         feedback = client.post(
-            "/api/answers", headers=HEADERS, json={"answer": str(solve_stem(question["stem"]))}
+            "/api/answers",
+            headers=HEADERS,
+            json={"question_id": question["id"], "answer": str(solve_stem(question["stem"]))},
         )
 
     assert feedback.json() == {"correct": True}
@@ -92,7 +98,9 @@ def test_next_slot_retries_llm_after_a_fallback(db_path: Path) -> None:
     with TestClient(create_app(provider=provider)) as client:
         first = client.get("/api/question", headers=HEADERS).json()
         client.post(
-            "/api/answers", headers=HEADERS, json={"answer": str(solve_stem(first["stem"]))}
+            "/api/answers",
+            headers=HEADERS,
+            json={"question_id": first["id"], "answer": str(solve_stem(first["stem"]))},
         )
         second = client.get("/api/question", headers=HEADERS).json()
 
@@ -119,7 +127,7 @@ def test_consecutive_fallback_questions_are_all_different(db_path: Path) -> None
             client.post(
                 "/api/answers",
                 headers=HEADERS,
-                json={"answer": str(solve_stem(question["stem"]))},
+                json={"question_id": question["id"], "answer": str(solve_stem(question["stem"]))},
             )
 
     assert len(set(stems)) == 3
@@ -159,7 +167,9 @@ def test_cached_fallback_stays_degraded_and_next_slot_clears_the_flag(db_path: P
         first = client.get("/api/question", headers=HEADERS).json()
         again = client.get("/api/question", headers=HEADERS).json()
         client.post(
-            "/api/answers", headers=HEADERS, json={"answer": str(solve_stem(first["stem"]))}
+            "/api/answers",
+            headers=HEADERS,
+            json={"question_id": first["id"], "answer": str(solve_stem(first["stem"]))},
         )
         second = client.get("/api/question", headers=HEADERS).json()
 

@@ -12,7 +12,13 @@ from dataclasses import dataclass
 
 from app.config import load_config
 from app.difficulty import practice_slot
-from app.generated import GeneratedQuestion, generated_question_id, get_generated, save_generated
+from app.generated import (
+    GeneratedQuestion,
+    generated_question_id,
+    get_generated,
+    get_generated_by_id,
+    save_generated,
+)
 from app.graph import (
     KnowledgeGraph,
     KnowledgePointNode,
@@ -35,6 +41,18 @@ class TutorExchange:
 
     reply: str
     degraded: bool
+
+
+class QuestionMoved(Exception):
+    """提交指向的题已经不是当前题：上一次作答已把出题位推走（连点、双标签页、旧页面）。
+
+    这种提交不能判分：判到推进后的出题位上会记下学习者没见过的题目快照，
+    答案碰巧相等还会记成答对，污染掌握度与连对计数。
+    """
+
+
+class UnknownQuestion(Exception):
+    """答疑指向的题目不存在：ID 拼错，或库被换过（换了库，旧题快照也就没了）。"""
 
 
 @dataclass(frozen=True)
@@ -134,25 +152,37 @@ class Coordinator:
             )
         )
 
-    def submit_answer(self, learner_id: str, answer: str) -> bool:
+    def submit_answer(self, learner_id: str, question_id: str, answer: str) -> bool:
         """练习：程序判定对错，答题记录（含难度档）落库；只反馈对错，不公布答案。
+
+        判分钉在 ``question_id`` 指向的那道题上：它必须就是当前题，否则抛
+        ``QuestionMoved`` 且不落记录。重复提交（连点、回车、双标签页、停在旧
+        页面作答）因此只会成功一次，也不会把作答记到学习者没见过的题上。
 
         掌握度与难度档不在这里改：下一次诊断会从答题记录重算，达标即换点。
         """
         question = self.current_question(learner_id)
+        if question.id != question_id:
+            raise QuestionMoved(f"提交的题 {question_id} 已不是当前题 {question.id}")
         correct = question.is_correct(answer)
         save_answer(learner_id, question, answer, correct)
         return correct
 
-    def ask_tutor(self, learner_id: str, message: str | None) -> TutorExchange:
-        """答疑：让 Tutor 就当前题给出引导性回复，并把对话按题落库。
+    def ask_tutor(
+        self, learner_id: str, message: str | None, question_id: str | None = None
+    ) -> TutorExchange:
+        """答疑：让 Tutor 就指定的题给出引导性回复，并把对话按题落库。
+
+        ``question_id`` 指向要答疑的题。答错后出题位已经推进，界面换出的新题
+        学习者还没做，所以前端把刚作答的那道题传进来；缺省用当前题（正在做的
+        这道），不传就是「就屏幕上的题答疑」。
 
         ``message`` 为空是「答错后自动进入答疑」的触发：此时若最后一条已存
         消息就是 Tutor 的回复，直接返回它、不再调 provider——界面刷新不会
         重复追加自动提示。Tutor 调不通或回复泄题时换成确定性兜底提示，
         仍照常落库，练习循环不受影响。
         """
-        question = self.current_question(learner_id)
+        question = self._question_for(learner_id, question_id)
         point = self._points[question.knowledge_point.id]
         history = messages_for(learner_id, question.id)
         text = (message or "").strip()
@@ -191,10 +221,33 @@ class Coordinator:
         )
         return TutorExchange(reply=stored.text, degraded=stored.degraded)
 
-    def tutor_history(self, learner_id: str) -> list[TutorMessage]:
-        """答疑：当前题上这名学习者的对话历史，按时间顺序。"""
-        question = self.current_question(learner_id)
-        return messages_for(learner_id, question.id)
+    def tutor_history(self, learner_id: str, question_id: str | None = None) -> list[TutorMessage]:
+        """答疑：这名学习者在指定题上的对话历史，按时间顺序；缺省用当前题。"""
+        return messages_for(learner_id, self._question_for(learner_id, question_id).id)
+
+    def _question_for(self, learner_id: str, question_id: str | None) -> Question:
+        """要答疑的那道题：缺省或等于当前题就用当前题，否则回变式题缓存里按 ID 找。
+
+        按 ID 找是为了答错后的引导：那时出题位已推进，当前题是学习者还没做的
+        新题，而他要问的是刚答错的那道。
+        """
+        current = self.current_question(learner_id)
+        if question_id is None or question_id == current.id:
+            return current
+        stored = get_generated_by_id(question_id)
+        if stored is None or stored.knowledge_point_id not in self._points:
+            raise UnknownQuestion(question_id)
+        return Question(
+            id=stored.id,
+            knowledge_point=KnowledgePoint(
+                id=stored.knowledge_point_id,
+                name=self._points[stored.knowledge_point_id].name,
+            ),
+            stem=stored.stem,
+            answer=stored.answer,
+            difficulty=stored.difficulty,
+            degraded=stored.source == "fallback",
+        )
 
     def progress(self, learner_id: str) -> LearningProgress:
         """诊断→规划，汇报学习者当前在图谱上的位置与各知识点掌握度。"""

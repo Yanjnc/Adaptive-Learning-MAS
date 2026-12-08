@@ -48,6 +48,20 @@ def get_generated(
     return None if row is None else _row_to_generated(row)
 
 
+def get_generated_by_id(question_id: str) -> GeneratedQuestion | None:
+    """按题目 ID 取已缓存的变式题；没有则返回 None。
+
+    答疑要用它：答错后出题位已推进，学习者要问的仍是刚才那道题，只能凭 ID 回查。
+    """
+    ensure_schema()
+    with closing(connect()) as connection:
+        row = connection.execute(
+            "SELECT * FROM generated_questions WHERE question_id = ?",
+            (question_id,),
+        ).fetchone()
+    return None if row is None else _row_to_generated(row)
+
+
 def save_generated(question: GeneratedQuestion) -> GeneratedQuestion:
     """落库并返回真正存下来的那一道；并发下已有同出题位的题时以库里为准。"""
     ensure_schema()

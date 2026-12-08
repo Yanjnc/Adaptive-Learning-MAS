@@ -83,6 +83,12 @@ const lastAnswered = ref<LastAnswered | null>(null)
 const error = ref('')
 const progressError = ref('')
 const tutorMessages = ref<TutorMessage[]>([])
+/**
+ * 右栏这段对话属于哪道题（null = 当前题）。答错后 Tutor 讲的是刚答错的那道，
+ * 而屏幕上的题已经换成下一道，所以要把题目标识单独记下来：提问与回看都带上它，
+ * 否则后端会对着学习者还没做的新题答疑。
+ */
+const tutorQuestionId = ref<string | null>(null)
 const tutorDraft = ref('')
 const tutorError = ref('')
 const tutorBusy = ref(false)
@@ -223,12 +229,11 @@ async function loadProgress(): Promise<void> {
 
 async function submitAnswer(): Promise<void> {
   // 空答案不提交：服务端会判错并降档，学习者却以为自己还没答。
-  if (submitting.value || answer.value.trim() === '') return
+  if (submitting.value || answer.value.trim() === '' || question.value === null) return
   submitting.value = true
   error.value = ''
   const submitted = answer.value
-  const previous = question.value
-  const previousPointId = previous?.knowledge_point.id
+  const answered = question.value
   try {
     const response = await fetch('/api/answers', {
       method: 'POST',
@@ -236,26 +241,35 @@ async function submitAnswer(): Promise<void> {
         'Content-Type': 'application/json',
         'X-Learner-Id': learnerId,
       },
-      body: JSON.stringify({ answer: submitted }),
+      body: JSON.stringify({ question_id: answered.id, answer: submitted }),
     })
+    // 这道题已经翻页（连点、双标签页、页面放着没刷新）：界面上的题过期了，
+    // 不能假装答了——重取题目与进度，让学习者在新题上再答一次。
+    if (response.status === 409) {
+      error.value = '这道题已经翻页了，已为你取好新题，再答一次吧。'
+      answer.value = ''
+      tutorQuestionId.value = null
+      await Promise.all([loadQuestion(), loadProgress()])
+      await loadTutorHistory()
+      return
+    }
     if (!response.ok) throw new Error(`提交失败（${response.status}）`)
     const feedback = (await response.json()) as Feedback
     // 反馈详情记的是刚提交这道题的快照；提交即取下一题，故下一题下发前先存。
-    if (previous !== null) {
-      lastAnswered.value = {
-        stem: previous.stem,
-        answer: submitted,
-        pointName: previous.knowledge_point.name,
-        difficulty: difficultyLabels[previous.difficulty],
-        correct: feedback.correct,
-      }
+    lastAnswered.value = {
+      stem: answered.stem,
+      answer: submitted,
+      pointName: answered.knowledge_point.name,
+      difficulty: difficultyLabels[answered.difficulty],
+      correct: feedback.correct,
     }
     answer.value = ''
     exampleOpen.value = false
     // 掌握度与难度档刚被更新：取下一道题，进度视图跟着刷新。
     await Promise.all([loadQuestion(), loadProgress()])
-    // 换了知识点就换一段对话；同一道题则接着聊。
-    if (question.value?.knowledge_point.id !== previousPointId) await loadTutorHistory()
+    // 答错：右栏讲刚答错的那道题（出题位已推进，屏幕上是新题）；答对：回到当前题。
+    tutorQuestionId.value = feedback.correct ? null : answered.id
+    await loadTutorHistory()
     // 答错了自动请 Tutor 引导一次；答对不打扰。
     if (!feedback.correct) await askTutor('')
   } catch (caught) {
@@ -267,7 +281,11 @@ async function submitAnswer(): Promise<void> {
 
 async function loadTutorHistory(): Promise<void> {
   try {
-    const response = await fetch('/api/tutor', {
+    const query =
+      tutorQuestionId.value === null
+        ? ''
+        : `?question_id=${encodeURIComponent(tutorQuestionId.value)}`
+    const response = await fetch(`/api/tutor${query}`, {
       headers: { 'X-Learner-Id': learnerId },
     })
     if (!response.ok) throw new Error(`加载对话失败（${response.status}）`)
@@ -293,8 +311,13 @@ async function askTutor(message: string): Promise<void> {
         'Content-Type': 'application/json',
         'X-Learner-Id': learnerId,
       },
-      body: JSON.stringify({ message: text }),
+      body: JSON.stringify({ message: text, question_id: tutorQuestionId.value }),
     })
+    // 题目找不到了（换了库或 ID 失效）：说清原因，别让它冒充成一次普通的提问失败。
+    if (response.status === 404) {
+      tutorError.value = '这道题已经找不到了，刷新页面就能继续就当前题提问。'
+      return
+    }
     if (!response.ok) throw new Error(`提问失败（${response.status}）`)
     // 空消息进入是幂等的：重拉历史比本地追加更可靠，也不会重复自动提示。
     await loadTutorHistory()
@@ -429,6 +452,10 @@ async function scrollTutorToBottom(): Promise<void> {
       <aside class="rail">
         <div class="rail-h">🤖 Tutor 答疑 <span class="tag warn">模拟流式</span></div>
         <div ref="tutorLog" class="chat">
+          <!-- 答错后右栏讲的是上一题，左边已经是新题：说清对象，免得学习者以为在讲屏幕上这道。 -->
+          <p v-if="tutorQuestionId !== null && tutorQuestionId !== question?.id" class="tutor-target">
+            正在讲上一题（你刚答错的那道）。
+          </p>
           <p v-if="degradedVisible" class="degraded-note">{{ DEGRADED_NOTES.tutor }}</p>
           <p v-if="tutorMessages.length === 0" class="tutor-empty">
             算错了也没关系——答错会自动请你提问，你也可以在这里说说卡在哪一步。
@@ -545,6 +572,7 @@ async function scrollTutorToBottom(): Promise<void> {
 }
 
 .tutor-empty { color: var(--text3); font-size: var(--meta2); margin: 0.5rem 0; }
+.tutor-target { color: var(--text3); font-size: var(--meta); margin: 0 0 0.375rem; }
 .tutor-error { margin: 0 0.75rem; }
 
 .chat-in { display: flex; gap: 0.5rem; padding: 0.625rem; border-top: 1px solid var(--line); }

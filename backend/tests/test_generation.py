@@ -49,7 +49,9 @@ def test_generated_question_is_presented_and_snapshotted(db_path: Path) -> None:
         }
         assert len(provider.calls) == 1
 
-        feedback = client.post("/api/answers", headers=HEADERS, json={"answer": "7"})
+        feedback = client.post(
+            "/api/answers", headers=HEADERS, json={"question_id": question["id"], "answer": "7"}
+        )
         assert feedback.json() == {"correct": True}
         assert len(provider.calls) == 1  # 提交判分时重算 current_question，命中缓存
 
@@ -126,7 +128,9 @@ def test_exhausted_retries_degrade_to_an_example_variant(db_path: Path) -> None:
         question = response.json()
         assert question["stem"] != "2 + 3 = ?"
         feedback = client.post(
-            "/api/answers", headers=HEADERS, json={"answer": str(solve_stem(question["stem"]))}
+            "/api/answers",
+            headers=HEADERS,
+            json={"question_id": question["id"], "answer": str(solve_stem(question["stem"]))},
         )
 
     assert feedback.json() == {"correct": True}
