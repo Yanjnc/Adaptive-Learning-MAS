@@ -1,0 +1,317 @@
+{
+  "knowledge_points": [
+    {
+      "id": "add-within-10",
+      "name": "10以内加法",
+      "example": {
+        "id": "add-within-10-ex",
+        "stem": "2 + 3 = ?",
+        "explanation": "先记住 2，再往后数 3 个数：3、4、5，所以 2 + 3 = 5。"
+      },
+      "questions": [
+        { "id": "add-within-10-low", "stem": "5 + 2 = ?", "answer": 7, "difficulty": "low" },
+        { "id": "add-within-10-medium", "stem": "3 + 4 = ?", "answer": 7, "difficulty": "medium" },
+        { "id": "add-within-10-high", "stem": "6 + 4 = ?", "answer": 10, "difficulty": "high" }
+      ],
+      "difficulty_bands": {
+        "low": { "terms": [2], "max_operand": 10, "max_result": 10 },
+        "medium": { "terms": [2], "max_operand": 10, "max_result": 10 },
+        "high": { "terms": [2, 3], "max_operand": 10, "max_result": 10 }
+      }
+    },
+    {
+      "id": "subtract-within-10",
+      "name": "10以内减法",
+      "example": {
+        "id": "subtract-within-10-ex",
+        "stem": "6 - 2 = ?",
+        "explanation": "从 6 往回数 2 个数：5、4，所以 6 - 2 = 4。"
+      },
+      "questions": [
+        { "id": "subtract-within-10-low", "stem": "7 - 3 = ?", "answer": 4, "difficulty": "low" },
+        {
+          "id": "subtract-within-10-medium",
+          "stem": "9 - 5 = ?",
+          "answer": 4,
+          "difficulty": "medium"
+        },
+        {
+          "id": "subtract-within-10-high",
+          "stem": "10 - 4 = ?",
+          "answer": 6,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": { "terms": [2], "max_operand": 10, "max_result": 10 },
+        "medium": { "terms": [2], "max_operand": 10, "max_result": 10 },
+        "high": { "terms": [2, 3], "max_operand": 10, "max_result": 10 }
+      }
+    },
+    {
+      "id": "make-ten",
+      "name": "凑十法",
+      "example": {
+        "id": "make-ten-ex",
+        "stem": "9 + 4 = ?",
+        "explanation": "把 4 分成 1 和 3，9 加 1 凑成 10，10 再加 3 等于 13。"
+      },
+      "questions": [
+        { "id": "make-ten-low", "stem": "9 + 5 = ?", "answer": 14, "difficulty": "low" },
+        { "id": "make-ten-medium", "stem": "8 + 6 = ?", "answer": 14, "difficulty": "medium" },
+        { "id": "make-ten-high", "stem": "7 + 5 = ?", "answer": 12, "difficulty": "high" }
+      ],
+      "difficulty_bands": {
+        "low": { "terms": [2], "max_operand": 9, "max_result": 18 },
+        "medium": { "terms": [2], "max_operand": 9, "max_result": 18 },
+        "high": { "terms": [2], "max_operand": 9, "max_result": 18 }
+      }
+    },
+    {
+      "id": "add-within-20-no-carry",
+      "name": "20以内不进位加法",
+      "example": {
+        "id": "add-within-20-no-carry-ex",
+        "stem": "11 + 6 = ?",
+        "explanation": "个位 1 加 6 得 7，十位还是 1，所以是 17。"
+      },
+      "questions": [
+        {
+          "id": "add-within-20-no-carry-low",
+          "stem": "12 + 3 = ?",
+          "answer": 15,
+          "difficulty": "low"
+        },
+        {
+          "id": "add-within-20-no-carry-medium",
+          "stem": "14 + 5 = ?",
+          "answer": 19,
+          "difficulty": "medium"
+        },
+        {
+          "id": "add-within-20-no-carry-high",
+          "stem": "13 + 6 = ?",
+          "answer": 19,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": { "terms": [2], "max_operand": 19, "max_result": 20 },
+        "medium": { "terms": [2], "max_operand": 19, "max_result": 20 },
+        "high": { "terms": [2, 3], "max_operand": 19, "max_result": 20 }
+      }
+    },
+    {
+      "id": "add-within-20-carry",
+      "name": "20以内进位加法",
+      "example": {
+        "id": "add-within-20-carry-ex",
+        "stem": "7 + 5 = ?",
+        "explanation": "把 5 分成 3 和 2，7 加 3 凑成 10，再加 2 等于 12。"
+      },
+      "questions": [
+        { "id": "add-within-20-carry-low", "stem": "9 + 2 = ?", "answer": 11, "difficulty": "low" },
+        {
+          "id": "add-within-20-carry-medium",
+          "stem": "8 + 7 = ?",
+          "answer": 15,
+          "difficulty": "medium"
+        },
+        {
+          "id": "add-within-20-carry-high",
+          "stem": "9 + 8 = ?",
+          "answer": 17,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": { "terms": [2], "max_operand": 19, "max_result": 20 },
+        "medium": { "terms": [2], "max_operand": 19, "max_result": 20 },
+        "high": { "terms": [2], "max_operand": 19, "max_result": 20 }
+      }
+    },
+    {
+      "id": "subtract-within-20-no-borrow",
+      "name": "20以内不退位减法",
+      "example": {
+        "id": "subtract-within-20-no-borrow-ex",
+        "stem": "16 - 3 = ?",
+        "explanation": "个位 6 减 3 得 3，十位还是 1，所以是 13。"
+      },
+      "questions": [
+        {
+          "id": "subtract-within-20-no-borrow-low",
+          "stem": "17 - 4 = ?",
+          "answer": 13,
+          "difficulty": "low"
+        },
+        {
+          "id": "subtract-within-20-no-borrow-medium",
+          "stem": "18 - 6 = ?",
+          "answer": 12,
+          "difficulty": "medium"
+        },
+        {
+          "id": "subtract-within-20-no-borrow-high",
+          "stem": "19 - 8 = ?",
+          "answer": 11,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": { "terms": [2], "max_operand": 19, "max_result": 20 },
+        "medium": { "terms": [2], "max_operand": 19, "max_result": 20 },
+        "high": { "terms": [2, 3], "max_operand": 20, "max_result": 20 }
+      }
+    },
+    {
+      "id": "subtract-within-20-borrow",
+      "name": "20以内退位减法",
+      "example": {
+        "id": "subtract-within-20-borrow-ex",
+        "stem": "12 - 5 = ?",
+        "explanation": "个位 2 不够减 5，从十位借 1 当 10：10 - 5 = 5，再加剩下的 2，等于 7。"
+      },
+      "questions": [
+        {
+          "id": "subtract-within-20-borrow-low",
+          "stem": "15 - 8 = ?",
+          "answer": 7,
+          "difficulty": "low"
+        },
+        {
+          "id": "subtract-within-20-borrow-medium",
+          "stem": "13 - 6 = ?",
+          "answer": 7,
+          "difficulty": "medium"
+        },
+        {
+          "id": "subtract-within-20-borrow-high",
+          "stem": "12 - 9 = ?",
+          "answer": 3,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": { "terms": [2], "max_operand": 18, "max_result": 20 },
+        "medium": { "terms": [2], "max_operand": 18, "max_result": 20 },
+        "high": { "terms": [2], "max_operand": 18, "max_result": 20 }
+      }
+    },
+    {
+      "id": "add-subtract-relation",
+      "name": "加减法之间的关系",
+      "example": {
+        "id": "add-subtract-relation-ex",
+        "stem": "4 + 5 = 9，9 - 4 = ?",
+        "explanation": "加法和减法是一家人：4 + 5 = 9，那么 9 - 4 就回到 5。"
+      },
+      "questions": [
+        {
+          "id": "add-subtract-relation-low",
+          "stem": "9 + 6 = 15，15 - 9 = ?",
+          "answer": 6,
+          "difficulty": "low"
+        },
+        {
+          "id": "add-subtract-relation-medium",
+          "stem": "8 + 7 = 15，15 - 7 = ?",
+          "answer": 8,
+          "difficulty": "medium"
+        },
+        {
+          "id": "add-subtract-relation-high",
+          "stem": "14 - 6 = 8，8 + 6 = ?",
+          "answer": 14,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": { "terms": [2], "max_operand": 20, "max_result": 20 },
+        "medium": { "terms": [2], "max_operand": 20, "max_result": 20 },
+        "high": { "terms": [2], "max_operand": 20, "max_result": 20 }
+      }
+    },
+    {
+      "id": "solve-unknown-addend",
+      "name": "求未知加数",
+      "example": {
+        "id": "solve-unknown-addend-ex",
+        "stem": "6 + ? = 10",
+        "explanation": "想 10 - 6 = 4，所以空格里填 4。"
+      },
+      "questions": [
+        {
+          "id": "solve-unknown-addend-low",
+          "stem": "7 + ? = 12",
+          "answer": 5,
+          "difficulty": "low"
+        },
+        {
+          "id": "solve-unknown-addend-medium",
+          "stem": "? + 8 = 13",
+          "answer": 5,
+          "difficulty": "medium"
+        },
+        {
+          "id": "solve-unknown-addend-high",
+          "stem": "? + 9 = 17",
+          "answer": 8,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": { "terms": [2], "max_operand": 20, "max_result": 20 },
+        "medium": { "terms": [2], "max_operand": 20, "max_result": 20 },
+        "high": { "terms": [2], "max_operand": 20, "max_result": 20 }
+      }
+    },
+    {
+      "id": "mixed-within-20",
+      "name": "20以内加减混合",
+      "example": {
+        "id": "mixed-within-20-ex",
+        "stem": "7 + 6 - 5 = ?",
+        "explanation": "先算 7 + 6 = 13，再算 13 - 5 = 8，按从左到右的顺序一步一步来。"
+      },
+      "questions": [
+        {
+          "id": "mixed-within-20-low",
+          "stem": "8 + 5 - 6 = ?",
+          "answer": 7,
+          "difficulty": "low"
+        },
+        {
+          "id": "mixed-within-20-medium",
+          "stem": "17 - 9 + 4 = ?",
+          "answer": 12,
+          "difficulty": "medium"
+        },
+        {
+          "id": "mixed-within-20-high",
+          "stem": "15 - 8 + 6 = ?",
+          "answer": 13,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": { "terms": [3], "max_operand": 20, "max_result": 20 },
+        "medium": { "terms": [3], "max_operand": 20, "max_result": 20 },
+        "high": { "terms": [3], "max_operand": 20, "max_result": 20 }
+      }
+    }
+  ],
+  "edges": [
+    { "source": "add-within-10", "target": "subtract-within-10" },
+    { "source": "add-within-10", "target": "make-ten" },
+    { "source": "add-within-10", "target": "add-within-20-no-carry" },
+    { "source": "subtract-within-10", "target": "subtract-within-20-no-borrow" },
+    { "source": "make-ten", "target": "add-within-20-carry" },
+    { "source": "make-ten", "target": "subtract-within-20-borrow" },
+    { "source": "subtract-within-10", "target": "subtract-within-20-borrow" },
+    { "source": "add-within-20-carry", "target": "add-subtract-relation" },
+    { "source": "subtract-within-20-borrow", "target": "add-subtract-relation" },
+    { "source": "add-subtract-relation", "target": "solve-unknown-addend" },
+    { "source": "add-subtract-relation", "target": "mixed-within-20" }
+  ]
+}

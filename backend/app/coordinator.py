@@ -1,0 +1,371 @@
+"""协调者：驱动学习循环（诊断→规划→练习；答疑见工单 08）。
+
+学习循环不另存一份会话状态：每次请求都由学情分析从答题记录重新诊断，再交
+路径规划选点。于是中断后凭匿名 ID 回来自然接上，掌握度与难度档也不会和答题
+记录对不上。各智能体是独立模块（学情分析 mastery、路径规划 graph.select_knowledge_point、
+难度档 difficulty、出题 question_generation），协调者只负责阶段流转（ADR-0001）。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+from dataclasses import dataclass
+
+from app.config import load_config
+from app.difficulty import practice_slot
+from app.generated import (
+    GeneratedQuestion,
+    generated_question_id,
+    get_generated,
+    get_generated_by_id,
+    save_generated,
+)
+from app.graph import (
+    KnowledgeGraph,
+    KnowledgePointNode,
+    knowledge_point_order,
+    select_knowledge_point,
+)
+from app.mastery import MasteryProfile, analyse
+from app.models import Difficulty, KnowledgePoint, Question
+from app.providers import LLMProvider
+from app.question_fallback import fallback_draft
+from app.question_generation import QuestionGenerationError, QuestionGenerator
+from app.records import records_for_learner, save_answer
+from app.tutor import Tutor, TutorError, TutorLeak, fallback_hint
+from app.tutor_messages import TutorMessage, messages_for, save_message
+
+
+@dataclass(frozen=True)
+class TutorExchange:
+    """一次答疑的对外结果：给学习者的回复，以及它是不是兜底提示。"""
+
+    reply: str
+    degraded: bool
+
+
+class QuestionMoved(Exception):
+    """提交指向的题已经不是当前题：上一次作答已把出题位推走（连点、双标签页、旧页面）。
+
+    这种提交不能判分：判到推进后的出题位上会记下学习者没见过的题目快照，
+    答案碰巧相等还会记成答对，污染掌握度与连对计数。
+    """
+
+
+class UnknownQuestion(Exception):
+    """答疑指向的题目不存在：ID 拼错，或库被换过（换了库，旧题快照也就没了）。"""
+
+
+@dataclass(frozen=True)
+class PointMastery:
+    """单个知识点的掌握度；None 表示还没练过、没有估计。"""
+
+    knowledge_point: KnowledgePoint
+    mastery: float | None
+
+
+@dataclass(frozen=True)
+class LearningProgress:
+    """学习循环的当前状态：在练哪个知识点、已掌握多少、各知识点掌握度。"""
+
+    knowledge_point: KnowledgePoint
+    mastered_points: int
+    total_points: int
+    completed: bool
+    mastery: list[PointMastery]
+
+
+@dataclass(frozen=True)
+class _Location:
+    """诊断→规划的结论：该练哪个知识点、学情如何、全图谱是否已掌握。"""
+
+    point: KnowledgePointNode
+    profile: MasteryProfile
+    completed: bool
+
+
+class Coordinator:
+    """协调者（agent）：调度学情分析与路径规划，维护学习循环。"""
+
+    def __init__(self, graph: KnowledgeGraph, provider: LLMProvider) -> None:
+        self._graph = graph
+        self._provider = provider
+        self._points = {point.id: point for point in graph.knowledge_points}
+
+    def current_point(self, learner_id: str) -> KnowledgePointNode:
+        """诊断→规划：学习者现在该练的知识点。"""
+        return self._locate(learner_id).point
+
+    def current_question(self, learner_id: str) -> Question:
+        """诊断→规划→练习（出题）：当前知识点在它当前难度档上的下一道变式题。
+
+        变式题按出题位缓存：先查缓存，没有再调出题智能体生成、过校验门、落库。
+        协调者本身不存会话状态，缓存的是内容而非学习者进度，所以同一出题位
+        任何学习者拿到的都是同一道题，而掌握度与档位仍由答题记录推演。
+        """
+        located = self._locate(learner_id)
+        config = load_config()
+        slot = practice_slot(located.profile.answers_for(located.point.id), config)
+        generated = get_generated(located.point.id, slot.difficulty, slot.served)
+        if generated is None:
+            generated = self._generate_and_store(
+                located.point, slot.difficulty, slot.served, config.question_generation_attempts
+            )
+        return Question(
+            id=generated.id,
+            knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),
+            stem=generated.stem,
+            answer=generated.answer,
+            difficulty=generated.difficulty,
+            degraded=generated.source == "fallback",
+        )
+
+    def _generate_and_store(
+        self,
+        point: KnowledgePointNode,
+        difficulty: Difficulty,
+        slot: int,
+        max_attempts: int,
+    ) -> GeneratedQuestion:
+        """生成一道通过校验的变式题并落库；LLM 耗尽重试时降级为例题变形。
+
+        降级题同样过校验门、同样落库：出题位此后复用这一道，判分不会错位。
+        不事后用 LLM 题覆盖已缓存的降级题——取题与提交之间题面变了会判分错位；
+        出题位随作答推进，下一个位会重新尝试 LLM，所以降级是逐位、可自愈的。
+        """
+        generator = QuestionGenerator(self._provider, max_attempts=max_attempts)
+        try:
+            draft = generator.generate(point, difficulty)
+            source = "llm"
+        except QuestionGenerationError:
+            draft = fallback_draft(point, difficulty, slot)
+            source = "fallback"
+
+        return save_generated(
+            GeneratedQuestion(
+                id=generated_question_id(point.id, difficulty, slot),
+                knowledge_point_id=point.id,
+                difficulty=difficulty,
+                slot=slot,
+                stem=draft.stem,
+                answer=draft.answer,
+                source=source,
+            )
+        )
+
+    def submit_answer(self, learner_id: str, question_id: str, answer: str) -> bool:
+        """练习：程序判定对错，答题记录（含难度档）落库；只反馈对错，不公布答案。
+
+        判分钉在 ``question_id`` 指向的那道题上：它必须就是当前题，否则抛
+        ``QuestionMoved`` 且不落记录。重复提交（连点、回车、双标签页、停在旧
+        页面作答）因此只会成功一次，也不会把作答记到学习者没见过的题上。
+
+        掌握度与难度档不在这里改：下一次诊断会从答题记录重算，达标即换点。
+        """
+        question = self.current_question(learner_id)
+        if question.id != question_id:
+            raise QuestionMoved(f"提交的题 {question_id} 已不是当前题 {question.id}")
+        correct = question.is_correct(answer)
+        save_answer(learner_id, question, answer, correct)
+        return correct
+
+    def ask_tutor(
+        self, learner_id: str, message: str | None, question_id: str | None = None
+    ) -> TutorExchange:
+        """答疑：让 Tutor 就指定的题给出引导性回复，并把对话按题落库。
+
+        ``question_id`` 指向要答疑的题。答错后出题位已经推进，界面换出的新题
+        学习者还没做，所以前端把刚作答的那道题传进来；缺省用当前题（正在做的
+        这道），不传就是「就屏幕上的题答疑」。
+
+        ``message`` 为空是「答错后自动进入答疑」的触发：此时若最后一条已存
+        消息就是 Tutor 的回复，直接返回它、不再调 provider——界面刷新不会
+        重复追加自动提示。Tutor 调不通或回复泄题时换成确定性兜底提示，
+        仍照常落库，练习循环不受影响。
+        """
+        question = self._question_for(learner_id, question_id)
+        point = self._points[question.knowledge_point.id]
+        history = messages_for(learner_id, question.id)
+        text = (message or "").strip()
+
+        if not text:
+            replay = self._replay_last_reply(history)
+            if replay is not None:
+                return replay
+        else:
+            self._save_learner_message(learner_id, point, question, text)
+
+        try:
+            reply = Tutor(self._provider).reply(point, question, history, text)
+        except TutorError:
+            reply_text, degraded = fallback_hint(point.example.stem, question.stem), True
+        else:
+            reply_text, degraded = reply.text, reply.degraded
+
+        return self._save_tutor_message(learner_id, point, question, reply_text, degraded)
+
+    def stream_tutor(
+        self, learner_id: str, message: str | None, question_id: str | None = None
+    ) -> Generator[str, None, TutorExchange]:
+        """答疑（流式）：规则与 ``ask_tutor`` 同一套，回复改成逐片给出（#4）。
+
+        题目解析在本方法里同步完成——找不到题当场抛 ``UnknownQuestion``，HTTP
+        层才能回 404，而不是先开一条 SSE 再在里面报错。真正的取流、泄题护栏
+        与落库在返回的生成器里进行，所以本方法本身不是生成器函数。
+
+        生成器正常结束时的返回值（``StopIteration.value``）就是这次答疑的最终
+        结果：完整正文与是否降级。客户端应当以它为准——中途泄题时前面的分片
+        会被丢弃、换成兜底提示。
+
+        学习者中途关掉页面（生成器被关闭）时回复不落库：宁可让这半句不存在，
+        也不把一句被截断的讲解留在历史里。
+        """
+        question = self._question_for(learner_id, question_id)
+        point = self._points[question.knowledge_point.id]
+        history = messages_for(learner_id, question.id)
+        return self._stream_reply(learner_id, point, question, history, (message or "").strip())
+
+    def _stream_reply(
+        self,
+        learner_id: str,
+        point: KnowledgePointNode,
+        question: Question,
+        history: list[TutorMessage],
+        text: str,
+    ) -> Generator[str, None, TutorExchange]:
+        """流式答疑的生成器本体：分片照发，收尾落库，降级换成兜底提示。
+
+        ``text`` 为空且最后一条已是 Tutor 回复时，把那条回复原样再放一遍、
+        不调 provider——与 ``ask_tutor`` 的幂等一致，刷新页面不会重复生成。
+        """
+        if not text:
+            replay = self._replay_last_reply(history)
+            if replay is not None:
+                yield replay.reply
+                return replay
+        else:
+            self._save_learner_message(learner_id, point, question, text)
+
+        chunks: list[str] = []
+        degraded = False
+        try:
+            for chunk in Tutor(self._provider).stream(point, question, history, text):
+                chunks.append(chunk)
+                yield chunk
+        except (TutorError, TutorLeak):
+            # 一片都没发出去（provider 故障）或中途泄题，都换成确定性兜底提示：
+            # 前者学习者本来就没看到内容，后者看到的是被截断的半句，都会被告知
+            # 这是备用提示（degraded），前端以 done 里的正文替换已收到的分片。
+            degraded = True
+            chunks = [fallback_hint(point.example.stem, question.stem)]
+            yield chunks[0]
+
+        return self._save_tutor_message(learner_id, point, question, "".join(chunks), degraded)
+
+    def _replay_last_reply(self, history: list[TutorMessage]) -> TutorExchange | None:
+        """空消息进来时的幂等：最后一条已是 Tutor 回复就原样返回它，不调 provider。
+
+        答错后前端会自动请一次引导，界面刷新、连点都可能再触发一次；没有这道
+        闸，每次都会重新生成一段话，历史里就会堆出好几条自动提示。
+        """
+        if history and history[-1].role == "tutor":
+            last = history[-1]
+            return TutorExchange(reply=last.text, degraded=last.degraded)
+        return None
+
+    def _save_learner_message(
+        self, learner_id: str, point: KnowledgePointNode, question: Question, text: str
+    ) -> None:
+        """把学习者这句话按（学习者, 题目）落库：空消息是自动引导，不落。"""
+        save_message(
+            TutorMessage(
+                learner_id=learner_id,
+                question_id=question.id,
+                knowledge_point_id=point.id,
+                role="learner",
+                text=text,
+            )
+        )
+
+    def _save_tutor_message(
+        self,
+        learner_id: str,
+        point: KnowledgePointNode,
+        question: Question,
+        text: str,
+        degraded: bool,
+    ) -> TutorExchange:
+        """落库 Tutor 的这句回复并返回对外结果；流式与非流式共用一条落库路径。"""
+        stored = save_message(
+            TutorMessage(
+                learner_id=learner_id,
+                question_id=question.id,
+                knowledge_point_id=point.id,
+                role="tutor",
+                text=text,
+                degraded=degraded,
+            )
+        )
+        return TutorExchange(reply=stored.text, degraded=stored.degraded)
+
+    def tutor_history(self, learner_id: str, question_id: str | None = None) -> list[TutorMessage]:
+        """答疑：这名学习者在指定题上的对话历史，按时间顺序；缺省用当前题。"""
+        return messages_for(learner_id, self._question_for(learner_id, question_id).id)
+
+    def _question_for(self, learner_id: str, question_id: str | None) -> Question:
+        """要答疑的那道题：缺省或等于当前题就用当前题，否则回变式题缓存里按 ID 找。
+
+        按 ID 找是为了答错后的引导：那时出题位已推进，当前题是学习者还没做的
+        新题，而他要问的是刚答错的那道。
+        """
+        current = self.current_question(learner_id)
+        if question_id is None or question_id == current.id:
+            return current
+        stored = get_generated_by_id(question_id)
+        if stored is None or stored.knowledge_point_id not in self._points:
+            raise UnknownQuestion(question_id)
+        return Question(
+            id=stored.id,
+            knowledge_point=KnowledgePoint(
+                id=stored.knowledge_point_id,
+                name=self._points[stored.knowledge_point_id].name,
+            ),
+            stem=stored.stem,
+            answer=stored.answer,
+            difficulty=stored.difficulty,
+            degraded=stored.source == "fallback",
+        )
+
+    def progress(self, learner_id: str) -> LearningProgress:
+        """诊断→规划，汇报学习者当前在图谱上的位置与各知识点掌握度。"""
+        located = self._locate(learner_id)
+        threshold = load_config().mastery_threshold
+        mastered = sum(1 for estimate in located.profile.mastery.values() if estimate >= threshold)
+        return LearningProgress(
+            knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),
+            mastered_points=mastered,
+            total_points=len(self._graph.knowledge_points),
+            completed=located.completed,
+            mastery=[
+                PointMastery(
+                    knowledge_point=KnowledgePoint(id=known.id, name=known.name),
+                    mastery=located.profile.displayed_mastery(known.id),
+                )
+                for known in self._graph.knowledge_points
+            ],
+        )
+
+    def _locate(self, learner_id: str) -> _Location:
+        """诊断→规划，定位学习者：要练的知识点、学情结论、全图谱是否已掌握。"""
+        records = records_for_learner(learner_id)
+        config = load_config()
+        profile = analyse(records, (point.id for point in self._graph.knowledge_points), config)
+        planned = select_knowledge_point(self._graph, profile.mastery, config.mastery_threshold)
+        if planned is not None:
+            return _Location(point=planned, profile=profile, completed=False)
+
+        # 全部掌握后没有新点可规划：留在最后练过的知识点上温故。
+        last_practised = (
+            records[-1].knowledge_point.id if records else knowledge_point_order(self._graph)[0]
+        )
+        return _Location(point=self._points[last_practised], profile=profile, completed=True)

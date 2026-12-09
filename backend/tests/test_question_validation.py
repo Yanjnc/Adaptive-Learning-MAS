@@ -1,0 +1,176 @@
+"""校验门的纯函数行为：三种题型重算、数值范围与难度档相符（辅助缝隙）。
+
+这些用例无 I/O，直接构造题面与难度档；坏输出（算式错、越界、档位不符、
+非整数答案、无法解析）都必须在进入练习流之前被拒。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.models import Difficulty
+from app.question_validation import DifficultyBand, QuestionInvalid, validate_question
+
+
+def band(
+    *, terms: tuple[int, ...] = (2,), max_operand: int = 10, max_result: int = 10
+) -> DifficultyBand:
+    """一份常用的难度档：默认两项、操作数与结果都不超过 10。"""
+    return DifficultyBand(terms=list(terms), max_operand=max_operand, max_result=max_result)
+
+
+# 题型 A：求值。
+
+
+def test_evaluates_two_term_addition() -> None:
+    """两项加法：重算结果与声明答案一致即通过。"""
+    validate_question("3 + 4 = ?", 7, band())
+
+
+def test_evaluates_three_term_left_to_right() -> None:
+    """三项混合运算按从左到右计算：7 + 6 - 5 = 8。"""
+    validate_question("7 + 6 - 5 = ?", 8, band(terms=(3,), max_result=20))
+
+
+def test_evaluates_subtraction() -> None:
+    """减法同样重算：9 - 4 = 5。"""
+    validate_question("9 - 4 = ?", 5, band())
+
+
+# 题型 B：求未知加数。
+
+
+@pytest.mark.parametrize(
+    ("stem", "answer"),
+    [("6 + ? = 10", 4), ("? + 8 = 13", 5)],
+)
+def test_solves_unknown_addend(stem: str, answer: int) -> None:
+    """未知加数：已知数与答案代回等式必须成立。"""
+    validate_question(stem, answer, band(max_result=20))
+
+
+# 题型 C：加减法关系。
+
+
+@pytest.mark.parametrize(
+    ("stem", "answer"),
+    [
+        ("4 + 5 = 9，9 - 4 = ?", 5),
+        ("14 - 6 = 8，8 + 6 = ?", 14),
+    ],
+)
+def test_checks_relation_equations(stem: str, answer: int) -> None:
+    """关系题：前式必须成立，后式按重算结果比对答案。"""
+    validate_question(stem, answer, band(max_operand=20, max_result=20))
+
+
+def test_accepts_full_width_punctuation() -> None:
+    """全角符号（＋、－、＝、？、，）与半角等价，模型偶尔会混用。"""
+    validate_question("4 ＋ 5 ＝ 9，9 － 4 ＝ ？", 5, band())
+
+
+# 坏输出：算式错误。
+
+
+def test_rejects_wrong_declared_answer() -> None:
+    """声明的答案与重算结果不一致时拒绝。"""
+    with pytest.raises(QuestionInvalid, match="不符"):
+        validate_question("3 + 4 = ?", 8, band())
+
+
+def test_rejects_broken_given_equation() -> None:
+    """关系题的前式不成立时拒绝，不能把自相矛盾的题交给学习者。"""
+    with pytest.raises(QuestionInvalid, match="不成立"):
+        validate_question("4 + 5 = 10，10 - 4 = ?", 6, band())
+
+
+def test_rejects_negative_intermediate_result() -> None:
+    """减法中途出现负数不是小学低年级题面，按算式不成立拒绝。"""
+    with pytest.raises(QuestionInvalid, match="不成立"):
+        validate_question("3 - 5 = ?", -2, band())
+
+
+# 坏输出：数值越界。
+
+
+def test_rejects_operand_above_band_limit() -> None:
+    """操作数超过该档上限时拒绝（数值越界）。"""
+    with pytest.raises(QuestionInvalid, match="越界"):
+        validate_question("12 + 3 = ?", 15, band())
+
+
+def test_rejects_result_above_band_limit() -> None:
+    """结果超过该档上限时拒绝（数值越界）。"""
+    with pytest.raises(QuestionInvalid, match="越界"):
+        validate_question("9 + 4 = ?", 13, band())
+
+
+def test_rejects_unknown_addend_above_operand_limit() -> None:
+    """未知加数本身也是操作数，超过该档操作数上限同样越界。"""
+    with pytest.raises(QuestionInvalid, match="越界"):
+        validate_question("? + 2 = 10", 8, band(max_operand=5))
+
+
+# 坏输出：档位不符。
+
+
+def test_rejects_expression_with_wrong_term_count() -> None:
+    """两项档收到三项算式时拒绝（档位不符）。"""
+    with pytest.raises(QuestionInvalid, match="档位不符"):
+        validate_question("1 + 2 + 3 = ?", 6, band(terms=(2,)))
+
+
+def test_rejects_two_term_expression_when_band_requires_three() -> None:
+    """三项档收到两项算式时同样档位不符。"""
+    with pytest.raises(QuestionInvalid, match="档位不符"):
+        validate_question("1 + 2 = ?", 3, band(terms=(3,)))
+
+
+# 坏输出：格式与类型。
+
+
+@pytest.mark.parametrize(
+    "stem",
+    [
+        "三加四等于几",
+        "3 + 4 = 7",  # 没有待求的 ?
+        "3 + 4",  # 缺少等号
+        "? + 4 = ?",  # 两个未知数
+        "? + 2 + 3 = 10",  # 未知数不在两项加法里
+        "4 + ? = 10，10 - 4 = ?",  # 前式含未知数
+    ],
+)
+def test_rejects_unparsable_or_unsupported_stem(stem: str) -> None:
+    """无法解析或不支持的题面一律拒绝，由调用方重试。"""
+    with pytest.raises(QuestionInvalid):
+        validate_question(stem, 7, band(terms=(2, 3), max_result=20))
+
+
+@pytest.mark.parametrize("answer", ["7", 7.0, True, None])
+def test_rejects_non_integer_answer(answer: object) -> None:
+    """答案必须是整数；字符串、浮点、布尔都不算。"""
+    with pytest.raises(QuestionInvalid, match="整数"):
+        validate_question("3 + 4 = ?", answer, band())
+
+
+# 难度档本身的合法性。
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"terms": [], "max_operand": 10, "max_result": 10},
+        {"terms": [1], "max_operand": 10, "max_result": 10},
+        {"terms": [2], "max_operand": 0, "max_result": 10},
+        {"terms": [2], "max_operand": 10, "max_result": -1},
+    ],
+)
+def test_difficulty_band_rejects_impossible_values(payload: dict[str, object]) -> None:
+    """难度档字段不合法时构造即失败，坏 band 不会流入校验门。"""
+    with pytest.raises(ValueError):
+        DifficultyBand.model_validate(payload)
+
+
+def test_band_is_keyed_by_difficulty_in_content() -> None:
+    """难度档按三档各配一份：这里只确认枚举键能表示，内容护栏见 test_content。"""
+    assert [difficulty.value for difficulty in Difficulty] == ["low", "medium", "high"]

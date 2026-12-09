@@ -1,5 +1,3 @@
-> ⚠️ **分支提示**：当前 `main` 分支为早期版本（代码仅到工单 01）。演示范围的完整代码请查看 [`integration/adaptive-math-tutor`](https://github.com/Yanjnc/Adaptive-Learning-MAS/tree/integration/adaptive-math-tutor) 分支；本页 README 描述的是该完整版本。
-
 # 自适应 AI 学习系统（小学数学）
 
 面向小学数学自学的多智能体学习系统：**学习者**打开即用（免注册），系统沿**知识图谱**诊断水平、规划下一步该练的**知识点**，由**出题**智能体按当前**难度档**生成**变式题**；作答后立即判分，**掌握度**随之更新，难度与路径自适应调整；答错或主动提问时，**Tutor** 以引导优先的方式陪学习者自己想出答案。
@@ -13,8 +11,8 @@
 ```mermaid
 flowchart LR
     L["学习者<br/>浏览器 · 免注册匿名 ID"]
-    subgraph FE["前端 Vue 3 + Element Plus · :5173"]
-        UI["例题区 / 答题卡 / Tutor 对话 / 进度"]
+    subgraph FE["前端 Vue 3 · 组件手写 · :5173"]
+        UI["例题讲解 / 答题卡 / Tutor 对话 / 看板摘要"]
     end
     subgraph BE["后端 FastAPI · :8000"]
         API["HTTP 端点<br/>app/api.py"]
@@ -64,7 +62,7 @@ flowchart LR
 - **诊断**：从答题记录重算各**知识点**的**掌握度**；新**学习者**以入口**知识点**、中性先验 0.5 起步（演示范围不做诊断题组）。
 - **规划**：先修依赖已满足、**掌握度**未达阈值（默认 0.8）的**知识点**优先；全部达标则标记完成，留在最后练过的点上温故。
 - **练习**：**出题**按**知识点**与当前**难度档**生成**变式题** → 学习者作答 → 程序判分 → **掌握度**更新 → 难度档升降（连对 2 题升档、答错 1 题降档）。
-- **答疑**：答错自动触发或学习者主动提问；**Tutor** 一次只问一个小问题，不公布答案。
+- **答疑**：答错自动触发或学习者主动提问；**Tutor** 一次只问一个小问题，不公布答案。答错即降档换题，但引导钉在**刚作答的那道题**上（提交与答疑都带 `question_id`），右栏会标明「正在讲上一题」。
 
 阈值都在 [`backend/app/data/config.json`](backend/app/data/config.json)，改配置不用改代码。
 
@@ -110,37 +108,55 @@ cd frontend && npm ci && npm run dev
 
 ## 演示动线（开题现场）
 
-1. 打开 <http://127.0.0.1:5173> —— 应看到「练习前先看例题」卡片（当前知识点的例题与讲解）、数学练习卡（第一道题）、Tutor 对话区、「我的进度」。
-2. 看例题讲解 → 在答题卡输入答案 → 提交。**答对**：出现「答对啦！」并换下一题；连续答对 2 题，标题里的难度从「中」升到「高」。**答错**：出现「再想想看」，Tutor 对话区自动出现一条引导语（只提问、不给答案）。
-3. 在 Tutor 输入框追问「为什么要先凑十？」——得到针对这道题的进一步引导；同一道题的对话会保留，换题才开新一段。
-4. 看「我的进度」：各**知识点**掌握度条、已掌握数量随作答变化；答完一个**知识点**后「正在学」会沿先修边前进。
+1. 打开 <http://localhost:5173> —— 左侧栏：练习、学习分析、设置、账号可用，任务/留言仍标「完整范围」占位；练习页从上到下：💡 例题讲解（没练过的知识点默认展开）、题目块与答题卡、📊 看板摘要，右栏是 Tutor 对话。默认匿名，无需登录。
+2. 看例题讲解 → 在答题卡输入答案 → 提交。**答对**：绿色 callout「答对啦！」并换下一题；连续答对 2 题，题面「难度」标签从「中」升到「高」。**答错**：红色 callout「再想想看」+ 反馈详情（上一题题面 / 我的作答 / 知识点 / 档位），例题块自动收起，Tutor 自动出现引导语（真流式：后端 SSE 逐片下发、界面边收边长，只提问、不给答案）。
+3. 在 Tutor 输入框追问「为什么要先凑十？」——得到针对屏幕上这道题的进一步引导；同一道题的对话会保留，换题才开新一段。
+4. 展开 📊 看板摘要：当前知识点掌握度与 80% 达标线；「学习分析」页看全部知识点的掌握度视图，「正在学」沿先修边前进。
 5. 刷新页面 —— 凭浏览器里的匿名 ID 回到同一进度，题目与对话不重来。
 6. 现场无网 / 无 key 时的降级演示：不配 `DEEPSEEK_API_KEY` 重启后端，全程仍能做题与答疑，题目上方与 Tutor 区各出现一句「暂时连不上」的统一提示，闭环不中断。
+7. 完整范围账号动线（可选）：设置页或侧栏「登录 / 注册」注册后，账号页显示 6 位邀请码；点侧栏底部「指导者端」注册指导者，输入邀请码添加学习者并查看掌握度。换设备用账号登录即可续上原进度，不注册的匿名路径完全不受影响。
 
 ## API 一览
 
-所有学习者端点用 `X-Learner-Id` 头标识匿名学习者（前端首次访问生成并存在 localStorage）。
+所有学习者端点用 `X-Learner-Id` 头标识匿名学习者（前端首次访问生成并存在 localStorage）；**已登录时会话 Cookie 优先**，请求头被忽略，所以换设备登录能接回原进度。指导者端点在 `/guide` 区，用独立的 `guide_session` Cookie。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/knowledge-graph` | 公共内容：知识点、例题、先修边 |
 | GET | `/api/example` | 当前**知识点**的**例题**讲解（练习前可见） |
 | GET | `/api/question` | 当前**知识点**在**当前档**的下一道**变式题**（含 `difficulty`、`degraded`，不含答案） |
-| POST | `/api/answers` | 提交作答，立即返回对错；是否换点由协调者按掌握度重新规划 |
+| POST | `/api/answers` | 提交作答（带 `question_id`），立即返回对错；题目已翻页回 **409** 且不落记录；是否换点由协调者按掌握度重新规划 |
 | GET | `/api/answers` | 本人的答题记录（题目快照、难度、对错、时间） |
 | GET | `/api/progress` | 当前在练的知识点、已掌握数、各点掌握度 |
-| POST | `/api/tutor` | 答疑；`message` 为空表示「我答错了，引导我」 |
-| GET | `/api/tutor` | 当前题上的答疑历史（刷新后回看） |
+| POST | `/api/tutor` | 答疑；`message` 为空表示「我答错了，引导我」，`question_id` 指定答疑对象（缺省为当前题） |
+| POST | `/api/tutor/stream` | 同上，但走 SSE：`delta` 事件逐片下发正文，`done` 事件带最终正文与 `degraded`；客户端以 `done.text` 为准 |
+| GET | `/api/tutor` | 某道题上的答疑历史（刷新后回看），`?question_id=` 缺省为当前题 |
+| POST | `/api/learners/register` | 可选注册：把当前匿名 ID 绑定为账号并下发 `learner_session`，原答题记录不搬 |
+| POST | `/api/learners/login` | 学习者登录；换设备凭账号取回原 ID 下的进度 |
+| GET | `/api/learners/session` | 当前身份：匿名只回本地 ID，注册后才回账号与邀请码 |
+| POST | `/api/learners/logout` | 退出登录；匿名 ID 与答题记录保留 |
+| POST | `/guide/register` | 指导者注册并下发 `guide_session` |
+| POST | `/guide/login` | 指导者登录 |
+| GET | `/guide/session` | 当前指导者；未登录回 401 |
+| POST | `/guide/logout` | 指导者退出 |
+| GET | `/guide/learners` | 已绑定的学习者列表（含当前知识点与掌握数量） |
+| POST | `/guide/learners` | 凭 6 位邀请码添加学习者；错误码 404，重复绑定 409 |
+| DELETE | `/guide/learners/{learner_id}` | 解除绑定 |
+| GET | `/guide/learners/{learner_id}/progress` | 查看已绑定学习者的掌握度，仍由答题记录推演 |
 
-响应模型见 `backend/app/schemas.py`。
+响应模型见 `backend/app/schemas.py`。口令用 PBKDF2-HMAC-SHA256 加盐慢哈希，明文不落库；会话令牌存 SQLite、经 HttpOnly + SameSite=Lax Cookie 传递。
 
 ## 数据模型
 
-SQLite 三张表（`backend/app/db.py`）：
+SQLite 七张表（`backend/app/db.py`）：
 
 - `answer_records`：答题记录——学习者 ID、题目快照（ID/题面/知识点/难度档）、作答、对错、时间。**学习者的掌握度与难度档都由它推演，不另存状态。**
 - `generated_questions`：变式题缓存——按（知识点, 难度档, 档内第几题）唯一，含题面、答案、来源（`llm` / `fallback`）。内容是公共的，学习者之间共享同一道题；缓存是判分不错位的前提（LLM 输出不可复现）。
 - `tutor_messages`：答疑消息——按（学习者, 题目）归属，含角色、正文、是否降级、时间。
+- `learners`：可选学习者账号——以原匿名 ID 为主键，加账号名、口令摘要与 6 位邀请码；注册不复制答题记录。
+- `guide_accounts`：指导者账号，与学习者 ID 空间隔离。
+- `guide_learners`：指导者↔学习者绑定关系，按（指导者, 学习者）唯一。
+- `sessions`：两种主体的会话令牌与有效期，30 天过期。
 
 内容骨架是人工整理的 10 个**知识点** / 11 条先修边 / 每点三档参考题与例题：`backend/app/data/knowledge_graph.json`。
 
@@ -148,25 +164,38 @@ SQLite 三张表（`backend/app/db.py`）：
 
 ```bash
 cd backend
-./.venv/Scripts/python.exe -m pytest -q                       # 202 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
+./.venv/Scripts/python.exe -m pytest -q                       # 243 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
 ./.venv/Scripts/python.exe -m mypy --strict app tests
 ./.venv/Scripts/python.exe -m ruff check .
 ./.venv/Scripts/python.exe -m ruff format --check .
 cd ../frontend && npm run build                               # vue-tsc 类型检查 + vite 构建
 ```
 
-测试口径（见 `.scratch/adaptive-math-tutor/spec.md` 的 Testing Decisions）：**主缝隙是 HTTP API 层**，断言学习者看到的题、反馈、进度与落库快照；LLM 由脚本化假 provider 驱动并可注入超时/坏输出，真实 DeepSeek 不进自动化测试。规格授权的两处辅助缝隙（滑动窗口**掌握度**、图谱选点）做函数级测试；校验门、例题变形、泄题判定、难度档另有纯函数测试——都是无 I/O 的确定性算法，边界用例在 HTTP 层构造代价过高（略超出规格点名的两处，属有意扩展）。
+测试口径（见 `.scratch/adaptive-math-tutor/spec.md` 的 Testing Decisions）：**主缝隙是 HTTP API 层**，断言学习者看到的题、反馈、进度与落库快照；LLM 由脚本化假 provider 驱动并可注入超时/坏输出，真实 DeepSeek 不进自动化测试。规格授权的两处辅助缝隙（滑动窗口**掌握度**、图谱选点）做函数级测试；校验门、例题变形、泄题判定、难度档另有纯函数测试——都是无 I/O 的确定性算法，边界用例在 HTTP 层构造代价过高（略超出规格点名的两处，属有意扩展）。流式答疑在 HTTP 缝隙断言**事件序列**（`delta` 拼起来等于 `done` 正文、降级与泄题截断路径），真实首片时机交给人工冒烟：
+
+```bash
+cd backend
+# 端点口径（推荐）：起好后端，量「发出请求 → 第一条 delta」，含题目定位与出题
+ADAPTIVE_MATH_BASE_URL=http://127.0.0.1:8000 ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream.py
+# provider 口径：只量上游，用来区分「上游慢」还是「我们慢」
+DEEPSEEK_API_KEY=sk-... ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream.py
+```
 
 ## 已知限制（如实说明）
 
 - **无 key 时的内容质量**：降级题来自例题程序化变形，题型单一；答疑是固定兜底提示。系统保证「闭环不中断」，不保证「讲解质量」。
-- **答错后 Tutor 引导的是「换过之后的新题」**：答错即降档、出题位随之推进，所以自动答疑讲的是当前这道更容易的题，而不是刚答错的那道；学习者提交的答案也不携带题目标识，极端情况下（两个标签页）重复提交会被判到当前新题上——前端已加提交防重入，服务端的题目定位口径列为待评审（见工单 15）。
 - **泄题判定是规则启发式**（`tutor_guidance.reveals_answer`）：隐蔽泄题可能漏判；模型偶发「等于 X」紧跟答案数字时可能误判，学习者会看到兜底提示但仍可继续解题。
 - **掌握度只是滑动窗口正确率**（最近 3 题，阈值 0.8），不是 ELO/遗忘曲线——那是完整范围的模型演进对比。
 - **不做诊断题组**：新学习者从入口知识点、中性先验起步，前几题的表现决定后面去哪。
 - **调参偏紧**：窗口 3 / 阈值 0.8 / 连对 2 升档 ⇒ 掌握一个知识点要连对 3 题且含一道高档题；演示前可按需放宽 `config.json`。
 - **单机单实例**：SQLite、无部署/并发优化/移动端适配；这是演示范围明确排除的。
-- **前端无独立「问问 Tutor」按钮**：靠输入框 + 答错自动触发满足验收；换学习者需清浏览器 localStorage。
+- **前端无独立「问问 Tutor」按钮**：靠输入框 + 答错自动触发满足验收；换学习者在设置页「清空本地数据」，刷新后获得新匿名 ID。
+- **Tutor 流式是「分片 + 收尾校准」**：`POST /api/tutor/stream` 用 SSE 逐片下发（DeepSeek `stream=true` 透传），前端边收边追加；泄题护栏逐片复查**整段已收到的文本**，并把末尾正在报出的那截（「答案是 1」这种还没说完的数字）先压住不发，命中就停止下发、把整段换成兜底提示，客户端以 `done.text` 覆盖已收到的分片。所以学习者可能先看到半句话再被换掉，但答案（含多位数）不会流出去。
+- **流式回复不落半句**：学习者中途关页面（客户端断流）时这条回复不落库——宁可没有，也不把截断的讲解留在历史里；刷新后可以重新提问。
+- **右栏 Tutor 默认显示当前题的对话**：答错后会切到刚答错的那道题（带「正在讲上一题」标注），答对或刷新页面回到当前题；同一道题上默认只留最近一轮，更早的消息用「展开更早的 N 条对话」按题展开。
+- **答题记录里没有 `question_id` 的唯一约束**：重复提交靠「题已翻页」的 409 拦住（同一道题第二次提交必然翻页），不是数据库层去重。
+- **账号是轻量实现**：PBKDF2 迭代次数固定、无改密/找回、无 CSRF 令牌（靠 SameSite=Lax + 同源 JSON 请求），面向毕设演示而非公网生产；邀请码只回答「绑定谁」，不是第二重身份认证。
+- **邀请码只给已登录的学习者看**：设置页/账号页在会话成立后才展示；指导者输入错码回 404，不泄露该码对应谁。
 - **口径调整只对真实 provider 有意义**：提示词已要求按人教版术语（如「进位」「退位」「凑十法」）表述，实际效果需用真实 key 人工冒烟，自动化测试只验证提示结构与降级契约。
 
 ## 目录结构
@@ -185,13 +214,23 @@ backend/
     tutor.py  tutor_guidance.py     Tutor 与泄题判定
     providers/              provider 层（deepseek / fake / retry）
     db.py  models.py  records.py  content.py  config.py  schemas.py
+    security.py            口令哈希、会话令牌、6 位邀请码
+    accounts.py            学习者/指导者账号、绑定关系、会话仓储
+    identity.py            学习者身份解析：会话优先，匿名请求头兜底
+    account_api.py  guide_api.py    账号端点与 /guide 区
     data/                   config.json、knowledge_graph.json
   tests/                    HTTP 缝隙测试 + 假 provider
 frontend/
-  src/App.vue               单页：例题区、答题卡、Tutor、进度
+  src/App.vue               壳：可收起侧栏 + 顶栏三档字号 + 两端切换
+  src/views/                PracticeView 练习页（块模型 + Tutor 真流式）、AnalyticsView 学习分析、SettingsView 设置、AuthView 学习者账号
+  src/GuideApp.vue          指导者端：登录注册 + 总览（凭邀请码添加学习者）
+  src/styles.css            Notion 令牌与基础件（块 / callout / 按钮 / 输入 / 条形）
+  src/fontScale.ts          三档字号（html[data-fs] + localStorage）
   src/learner.ts            匿名学习者 ID（localStorage）
+  src/auth.ts               账号会话状态与 API 适配（不用状态库）
 docs/
   adr/0001-…                手写编排 / provider 解耦的决策
+  adr/0002-…                移除 Element Plus、UI 组件全部手写的决策
   agents/                   agent 协作约定（工单、triage、领域文档）
 GLOSSARY.md                 领域词汇表（写文档与命名先查它）
 start-dev.sh                一键起前后端
@@ -205,7 +244,7 @@ start-dev.sh                一键起前后端
 - [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)、[`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)、[`docs/agents/domain.md`](docs/agents/domain.md)：agent 协作与工单约定
 - `AGENTS.md`：仓库级协作约定（工单走 GitHub Issues）
 - GitHub Issues（https://github.com/Yanjnc/Adaptive-Learning-MAS/issues）：后续工单的权威载体，认领与关单约定见 `AGENTS.md`
-- `.scratch/adaptive-math-tutor/spec.md`：规格（v2.0，已纳入版本库）；`.scratch/adaptive-math-tutor/issues/01…15-*.md`：本地工单历史档案（01–09 `resolved`，10–15 `needs-triage`；已冻结，不再新增）
+- `.scratch/adaptive-math-tutor/spec.md`：规格（v2.1，已纳入版本库）；`.scratch/adaptive-math-tutor/issues/01…15-*.md`：本地工单历史档案（01–09 `resolved`，10–15 `needs-triage`；已冻结，不再新增）
 
 ## 演示范围规格验收对照
 
@@ -216,12 +255,12 @@ start-dev.sh                一键起前后端
 | 1 | 免注册直接开始 | ✅ | `frontend/src/learner.ts` 生成匿名 ID |
 | 2 | 先了解水平再开始 | ✅（按演示范围口径：中性先验起步，不做诊断题组） | `mastery.analyse` + `config.json` 的 `neutral_prior_mastery` |
 | 3 | 系统决定下一步练哪个知识点 | ✅ | `graph.select_knowledge_point` |
-| 4 | 练习前看到例题讲解 | ✅ | `/api/example` + `App.vue` 例题区（随换点重取） |
+| 4 | 练习前看到例题讲解 | ✅ | `/api/example` + `PracticeView` 例题讲解块（随换点重取） |
 | 5 | 拿到围绕例题的变式题 | ✅（LLM 或降级变形） | `question_generation` / `question_fallback` |
 | 6 | 难度随表现升降 | ✅ | `difficulty.difficulty_after`（连对 2 升、答错 1 降） |
 | 7 | 提交后立即知道对错 | ✅ | `POST /api/answers` |
-| 8 | 答错时 Tutor 引导 | ✅ | 答错自动 `POST /api/tutor`，引导优先 + 泄题判定 |
-| 9 | 向 Tutor 追问 | ✅ | `POST /api/tutor` + 按题归属的历史 |
-| 10 | 看到各知识点掌握度 | ✅ | `/api/progress` + 进度卡 |
+| 8 | 答错时 Tutor 引导 | ✅ | 答错自动 `POST /api/tutor/stream`，真流式下发 + 逐片泄题判定 |
+| 9 | 向 Tutor 追问 | ✅ | `POST /api/tutor/stream` + 按题归属的历史 |
+| 10 | 看到各知识点掌握度 | ✅ | `/api/progress` + `PracticeView` 看板摘要、`AnalyticsView` 掌握度视图 |
 | 11 | 中断后回来接着练 | ✅ | 状态全由答题记录推演，匿名 ID 续上 |
 | 12 | 贴合人教版教材表述 | ⚠️ 提示词已要求人教版术语与口径；真实效果依赖真实 provider，需有 key 人工冒烟 | `question_generation.SYSTEM_PROMPT`、`tutor.SYSTEM_PROMPT` |

@@ -1,17 +1,19 @@
-"""答题记录仓储：SQLite 持久化，按匿名学习者 ID 隔离。"""
+"""答题记录仓储：SQLite 持久化，按匿名学习者 ID 隔离。
+
+答题记录是学习循环唯一的事实来源：掌握度、难度档与当前位置都从它重算。
+"""
 
 from __future__ import annotations
 
+import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 
 from app.db import connect, ensure_schema
-from app.models import AnswerRecord, KnowledgePoint, Question
+from app.models import AnswerRecord, Difficulty, KnowledgePoint, Question
 
 
-def save_answer(
-    learner_id: str, question: Question, answer: str, correct: bool
-) -> None:
+def save_answer(learner_id: str, question: Question, answer: str, correct: bool) -> None:
     ensure_schema()
     with closing(connect()) as connection, connection:
         connection.execute(
@@ -19,8 +21,8 @@ def save_answer(
             INSERT INTO answer_records (
                 learner_id, question_id, question_stem,
                 knowledge_point_id, knowledge_point_name,
-                answer, correct, answered_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                difficulty, answer, correct, answered_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 learner_id,
@@ -28,6 +30,7 @@ def save_answer(
                 question.stem,
                 question.knowledge_point.id,
                 question.knowledge_point.name,
+                question.difficulty.value,
                 answer,
                 int(correct),
                 datetime.now(UTC).isoformat(),
@@ -43,18 +46,20 @@ def records_for_learner(learner_id: str) -> list[AnswerRecord]:
             (learner_id,),
         ).fetchall()
 
-    return [
-        AnswerRecord(
-            learner_id=row["learner_id"],
-            question_id=row["question_id"],
-            question_stem=row["question_stem"],
-            knowledge_point=KnowledgePoint(
-                id=row["knowledge_point_id"],
-                name=row["knowledge_point_name"],
-            ),
-            answer=row["answer"],
-            correct=bool(row["correct"]),
-            answered_at=row["answered_at"],
-        )
-        for row in rows
-    ]
+    return [_row_to_record(row) for row in rows]
+
+
+def _row_to_record(row: sqlite3.Row) -> AnswerRecord:
+    return AnswerRecord(
+        learner_id=row["learner_id"],
+        question_id=row["question_id"],
+        question_stem=row["question_stem"],
+        knowledge_point=KnowledgePoint(
+            id=row["knowledge_point_id"],
+            name=row["knowledge_point_name"],
+        ),
+        difficulty=Difficulty(row["difficulty"]),
+        answer=row["answer"],
+        correct=bool(row["correct"]),
+        answered_at=row["answered_at"],
+    )
