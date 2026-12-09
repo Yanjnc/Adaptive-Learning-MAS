@@ -1,0 +1,31 @@
+# EditorConfig for adaptive-math-tutor
+# https://editorconfig.org
+
+root = true
+
+[*]
+indent_style = space
+indent_size = 2
+end_of_line = lf
+charset = utf-8
+trim_trailing_whitespace = true
+insert_final_newline = true
+
+[*.{ts,tsx,vue,js,jsx,json,md,yml,yaml}]
+indent_size = 2
+
+[*.py]
+indent_size = 4
+
+[*.{html,css,scss,less}]
+indent_size = 2
+
+[Makefile]
+indent_style = tab
+
+[*.{toml,ini,cfg}]
+indent_size = 2
+
+# Ignore these files
+[{package-lock.json,pnpm-lock.yaml,yarn.lock}]
+indent_size = 2

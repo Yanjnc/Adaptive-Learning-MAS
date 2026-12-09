@@ -13,3 +13,7 @@ The five canonical triage roles (`needs-triage`, `needs-info`, `ready-for-agent`
 ### Domain docs
 
 Single-context layout: `GLOSSARY.md` at the repo root plus `docs/adr/`. See `docs/agents/domain.md`.
+
+### WorkBuddy skills
+
+WorkBuddy loads project skills from `.workbuddy/skills/<name>/SKILL.md`; the `skills` CLI does not write there. See `docs/agents/workbuddy-skills.md`.

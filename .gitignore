@@ -1,15 +1,66 @@
 # Python
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
 .venv/
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
+*.egg
+*.whl
+.coverage
+htmlcov/
+.tox/
+.nox/
 
 # Node
 node_modules/
 dist/
+build/
+*.local
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/keybindings.json
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
 
 # 本地 SQLite 数据
 backend/data/
+
+# 日志
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# 测试覆盖率
+coverage/
+.nyc_output/
+
+# 缓存
+.eslintcache
+.stylelintcache
+
+# Agent 工具链：技能拷贝、锁定清单与本地记忆不属于项目源码
+.agents/
+.workbuddy/
+.workbuddy-ai/
+.claude/
+skills-lock.json
+.scratch/acl-recovery/

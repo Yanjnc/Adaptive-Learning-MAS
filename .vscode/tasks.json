@@ -1,0 +1,239 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Start Backend",
+      "type": "shell",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--reload",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000"
+      ],
+      "cwd": "${workspaceFolder}/backend",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "typescript",
+        "fileLocation": "relative",
+        "pattern": {
+          "regexp": "^(.*)$"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "Uvicorn running on",
+          "endsPattern": "Application startup complete"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "backend"
+      }
+    },
+    {
+      "label": "Stop Backend",
+      "type": "shell",
+      "command": "taskkill",
+      "args": [
+        "/F",
+        "/IM",
+        "python.exe",
+        "/FI",
+        "WINDOWTITLE eq *uvicorn*"
+      ],
+      "presentation": {
+        "reveal": "silent"
+      }
+    },
+    {
+      "label": "Start Frontend",
+      "type": "shell",
+      "command": "npm",
+      "args": [
+        "run",
+        "dev"
+      ],
+      "cwd": "${workspaceFolder}/frontend",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "typescript",
+        "fileLocation": "relative",
+        "pattern": {
+          "regexp": "^(.*)$"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "VITE",
+          "endsPattern": "Local:"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "frontend"
+      }
+    },
+    {
+      "label": "Build Frontend",
+      "type": "shell",
+      "command": "npm",
+      "args": [
+        "run",
+        "build"
+      ],
+      "cwd": "${workspaceFolder}/frontend",
+      "problemMatcher": "$tsc",
+      "group": "build"
+    },
+    {
+      "label": "Type Check Frontend",
+      "type": "shell",
+      "command": "npm",
+      "args": [
+        "run",
+        "type-check"
+      ],
+      "cwd": "${workspaceFolder}/frontend",
+      "problemMatcher": "$tsc"
+    },
+    {
+      "label": "Backend: Run Tests (pytest)",
+      "type": "shell",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-m",
+        "pytest",
+        "-v",
+        "--tb=short"
+      ],
+      "cwd": "${workspaceFolder}/backend",
+      "group": "test",
+      "problemMatcher": "$python"
+    },
+    {
+      "label": "Backend: Type Check (mypy)",
+      "type": "shell",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-m",
+        "mypy",
+        "--strict",
+        "app",
+        "tests"
+      ],
+      "cwd": "${workspaceFolder}/backend",
+      "group": "test",
+      "problemMatcher": "$python"
+    },
+    {
+      "label": "Backend: Lint (ruff)",
+      "type": "shell",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-m",
+        "ruff",
+        "check",
+        "app",
+        "tests"
+      ],
+      "cwd": "${workspaceFolder}/backend",
+      "group": "test",
+      "problemMatcher": "$python"
+    },
+    {
+      "label": "Backend: Format Check (ruff)",
+      "type": "shell",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-m",
+        "ruff",
+        "format",
+        "--check",
+        "app",
+        "tests"
+      ],
+      "cwd": "${workspaceFolder}/backend",
+      "group": "test",
+      "problemMatcher": "$python"
+    },
+    {
+      "label": "Backend: Format (ruff)",
+      "type": "shell",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-m",
+        "ruff",
+        "format",
+        "app",
+        "tests"
+      ],
+      "cwd": "${workspaceFolder}/backend",
+      "group": "build"
+    },
+    {
+      "label": "Quality Gate: Backend",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Backend: Run Tests (pytest)",
+        "Backend: Type Check (mypy)",
+        "Backend: Lint (ruff)",
+        "Backend: Format Check (ruff)"
+      ],
+      "group": "test",
+      "presentation": {
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Quality Gate: Frontend",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Type Check Frontend",
+        "Build Frontend"
+      ],
+      "group": "test",
+      "presentation": {
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Quality Gate: All",
+      "dependsOrder": "parallel",
+      "dependsOn": [
+        "Quality Gate: Backend",
+        "Quality Gate: Frontend"
+      ],
+      "group": "test",
+      "presentation": {
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Install Frontend Dependencies",
+      "type": "shell",
+      "command": "npm",
+      "args": [
+        "install"
+      ],
+      "cwd": "${workspaceFolder}/frontend",
+      "group": "build"
+    },
+    {
+      "label": "Install Backend Dependencies",
+      "type": "shell",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/pip.exe",
+      "args": [
+        "install",
+        "-e",
+        ".[dev]"
+      ],
+      "cwd": "${workspaceFolder}/backend",
+      "group": "build"
+    }
+  ]
+}
