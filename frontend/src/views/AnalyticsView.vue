@@ -25,7 +25,9 @@ import {
   NODE_H,
   NODE_W,
   dailyStats,
+  dayIndex,
   layoutGraph,
+  overallAccuracy,
   pointStates,
   pointStats,
   recentCounts,
@@ -132,12 +134,14 @@ const thresholdY = yOf(MASTERY_THRESHOLD)
 const trend = computed(() => {
   const days = trendDays.value
   if (days.length === 0) return null
-  const step = days.length > 1 ? PLOT_W / (days.length - 1) : 0
+  // 横轴按真实日期间距：中间空了几天，线就拉多长，不把断档压平。
+  const first = dayIndex(days[0].day)
+  const span = dayIndex(days[days.length - 1].day) - first
   // 日期标签抽稀到最多 7 个，否则两周的标签会叠在一起。
   const labelEvery = Math.ceil(days.length / 6)
   const points = days.map((day, index) => ({
     ...day,
-    x: PAD.left + (days.length > 1 ? index * step : PLOT_W / 2),
+    x: PAD.left + (span === 0 ? PLOT_W / 2 : ((dayIndex(day.day) - first) / span) * PLOT_W),
     y: yOf(day.accuracy),
     label: index % labelEvery === 0 || index === days.length - 1 ? shortDay(day.day) : '',
   }))
@@ -160,11 +164,7 @@ const recent = computed(() => recentCounts(records.value ?? [], ANALYSIS_DAYS))
 const maxDaily = computed(() => Math.max(1, ...recent.value.map((day) => day.total)))
 const todayTotal = computed(() => recent.value[recent.value.length - 1]?.total ?? 0)
 const totalAnswers = computed(() => records.value?.length ?? 0)
-const overallAccuracy = computed(() => {
-  const all = records.value ?? []
-  if (all.length === 0) return 0
-  return Math.round((all.filter((record) => record.correct).length / all.length) * 100)
-})
+const overallPct = computed(() => masteryPercent(overallAccuracy(records.value ?? [])))
 
 /** 柱高按窗口内最大值归一，最少留 2% 让「有题」与「没题」看得出差别。 */
 function barHeight(total: number): string {
@@ -176,7 +176,9 @@ function barHeight(total: number): string {
 
 const layout = computed(() => (graph.value === null ? null : layoutGraph(graph.value)))
 const states = computed<Map<string, PointState>>(() =>
-  progress.value === null ? new Map() : pointStates(progress.value, MASTERY_THRESHOLD),
+  graph.value === null || progress.value === null
+    ? new Map()
+    : pointStates(graph.value, progress.value, MASTERY_THRESHOLD),
 )
 const currentId = computed(() => progress.value?.knowledge_point.id ?? '')
 
@@ -191,8 +193,7 @@ const stateCounts = computed(() => {
 })
 
 /** 悬停提示：点名 + 三态 + 掌握度（没练过就没有数字）。 */
-function nodeTitle(id: string): string {
-  const name = graph.value?.knowledge_points.find((point) => point.id === id)?.name ?? id
+function nodeTitle(name: string, id: string): string {
   const entry = progress.value?.mastery.find((item) => item.knowledge_point.id === id)
   const state = STATE_LABELS[stateOf(id)]
   if (entry === undefined || entry.mastery === null) return `${name} · ${state}`
@@ -211,13 +212,14 @@ const graphLabel = computed(() => {
     <div class="page-title">学习分析</div>
     <div class="page-sub">同一页，不同视图——掌握度、正确率趋势、答题量与时间、知识图谱</div>
 
-    <div class="viewbar" role="tablist" aria-label="学习分析视图">
+    <!-- 视图切换：一组互斥的普通按钮，用 aria-pressed 报状态；不套 tab 模式——
+         那套要 roving tabindex 与方向键，只抄一半比不抄更糟（ADR-0002 要求 ARIA 手写补齐）。 -->
+    <div class="viewbar" role="group" aria-label="学习分析视图">
       <button
         v-for="item in VIEWS"
         :key="item.id"
         type="button"
-        role="tab"
-        :aria-selected="active === item.id"
+        :aria-pressed="active === item.id"
         :class="{ on: active === item.id }"
         @click="active = item.id"
       >
@@ -226,7 +228,7 @@ const graphLabel = computed(() => {
     </div>
 
     <!-- 掌握度 -->
-    <div v-if="active === 'mastery'" role="tabpanel">
+    <div v-if="active === 'mastery'">
       <p v-if="progressError" class="error">{{ progressError }}</p>
       <p v-else-if="!progress" class="loading">正在加载学习分析…</p>
 
@@ -256,7 +258,7 @@ const graphLabel = computed(() => {
     </div>
 
     <!-- 正确率趋势 -->
-    <div v-else-if="active === 'trend'" role="tabpanel">
+    <div v-else-if="active === 'trend'">
       <div class="subbar">
         <div class="seg" role="group" aria-label="趋势口径">
           <button type="button" :class="{ on: trendBy === 'day' }" @click="trendBy = 'day'">按日</button>
@@ -343,7 +345,7 @@ const graphLabel = computed(() => {
     </div>
 
     <!-- 答题量与时间分布 -->
-    <div v-else-if="active === 'volume'" role="tabpanel">
+    <div v-else-if="active === 'volume'">
       <p v-if="recordsError" class="error">{{ recordsError }}</p>
       <p v-else-if="!records" class="loading">正在加载答题记录…</p>
 
@@ -359,7 +361,7 @@ const graphLabel = computed(() => {
           </div>
           <div class="tile">
             <span class="tk">累计正确率</span>
-            <span class="tv">{{ overallAccuracy }}<small>%</small></span>
+            <span class="tv">{{ overallPct }}<small>%</small></span>
           </div>
         </div>
 
@@ -388,13 +390,14 @@ const graphLabel = computed(() => {
     </div>
 
     <!-- 知识图谱：窄屏时整块横向滚动，宁可滑一下也不把节点字缩成看不清 -->
-    <div v-else class="panel graph-panel" role="tabpanel">
+    <div v-else class="graph-panel">
       <p v-if="graphError || progressError" class="error">{{ graphError || progressError }}</p>
       <p v-else-if="!graph || !progress" class="loading">正在加载知识图谱…</p>
 
       <template v-else-if="layout">
         <p class="tiny">
-          箭头是学习方向：先修知识点在左，掌握后才解锁右边。当前在学：
+          箭头是学习方向：先修知识点在左，掌握后才解锁右边。三色分别是已掌握、
+          在学（先修已满足、还没练到达标）、未解锁（先修还没达标）。当前在学：
           <b>{{ progress.knowledge_point.name }}</b>
         </p>
 
@@ -467,14 +470,15 @@ const graphLabel = computed(() => {
             >
               当前
             </text>
-            <title>{{ nodeTitle(node.id) }}</title>
+            <title>{{ nodeTitle(node.name, node.id) }}</title>
           </g>
         </svg>
 
+        <!-- 图例从 STATE_LABELS 长出来：三态的文案只有一处定义，改词不会漏掉图例。 -->
         <div class="legend">
-          <span class="lg"><i class="sw mastered"></i>已掌握 {{ stateCounts.mastered }}</span>
-          <span class="lg"><i class="sw learning"></i>在学 {{ stateCounts.learning }}</span>
-          <span class="lg"><i class="sw locked"></i>未解锁 {{ stateCounts.locked }}</span>
+          <span v-for="(label, state) in STATE_LABELS" :key="state" class="lg">
+            <i class="sw" :class="state"></i>{{ label }} {{ stateCounts[state] }}
+          </span>
           <span class="lg"><i class="sw ring-sw"></i>当前知识点</span>
         </div>
       </template>
@@ -527,7 +531,7 @@ const graphLabel = computed(() => {
 .grid text { font-size: 0.6875rem; fill: var(--text3); font-variant-numeric: tabular-nums; }
 .threshold { stroke: var(--text3); stroke-width: 1; stroke-dasharray: 4 3; }
 .trend-line { fill: none; stroke: var(--blue); stroke-width: 2; stroke-linejoin: round; }
-.trend-dot { fill: #fff; stroke: var(--blue); stroke-width: 2; }
+.trend-dot { fill: var(--bg); stroke: var(--blue); stroke-width: 2; }
 .axis-label { font-size: 0.6875rem; fill: var(--text3); font-variant-numeric: tabular-nums; }
 
 /* —— 题量分布：每天一列，柱高归一 —— */
@@ -545,9 +549,11 @@ const graphLabel = computed(() => {
 .tile .tv { font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tile .tv small { font-size: var(--meta); font-weight: 400; color: var(--text2); margin-left: 0.25rem; }
 
+/* 列数跟着数据走（grid-auto-flow: column），不把 ANALYSIS_DAYS 抄进 CSS。 */
 .days {
   display: grid;
-  grid-template-columns: repeat(14, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 0.25rem;
   align-items: end;
   margin: 0.75rem 0 0.25rem;
@@ -577,7 +583,7 @@ const graphLabel = computed(() => {
 .node { stroke-width: 1; }
 .node.mastered { fill: var(--ok-bg); stroke: var(--ok-t); }
 .node.learning { fill: var(--tip-bg); stroke: var(--tip-t); }
-.node.locked { fill: #fff; stroke: var(--line); }
+.node.locked { fill: var(--bg); stroke: var(--line); }
 .node.current { stroke-width: 2.5; }
 .ring { fill: none; stroke: var(--text2); stroke-width: 1; stroke-dasharray: 3 3; }
 .node-label { font-size: 0.6875rem; }
@@ -591,11 +597,12 @@ const graphLabel = computed(() => {
 .sw { width: 0.75rem; height: 0.75rem; border-radius: 0.1875rem; display: inline-block; border: 1px solid transparent; }
 .sw.mastered { background: var(--ok-bg); border-color: var(--ok-t); }
 .sw.learning { background: var(--tip-bg); border-color: var(--tip-t); }
-.sw.locked { background: #fff; border-color: var(--line); }
+.sw.locked { background: var(--bg); border-color: var(--line); }
 .sw.ring-sw { border: 1px dashed var(--text2); border-radius: 0.25rem; }
 
 @media (max-width: 768px) {
-  .days { grid-template-columns: repeat(7, 1fr); }
+  /* 窄屏换行成两排：一行 14 根柱子会挤成线。 */
+  .days { grid-auto-flow: row; grid-template-columns: repeat(7, 1fr); }
   .barrow .bl { width: 6.5rem; }
   /* 图谱按原尺寸横向滚动：缩到 390px 宽时节点文字只剩 4px，不如让学习者滑一下。 */
   .graph { min-width: 44rem; }

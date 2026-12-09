@@ -57,6 +57,20 @@ export function shortDay(day: string): string {
   return `${Number(parts[1])}/${Number(parts[2])}`
 }
 
+/**
+ * `YYYY-MM-DD` → 距 1970-01-01 的天数。
+ *
+ * 折线的横轴按真实时间间距排布：中间空了三天就该拉出三天的距离，而不是
+ * 把两个练习日并排贴在一起假装连续。
+ */
+export function dayIndex(day: string): number {
+  const parts = day.split('-')
+  if (parts.length !== 3) return 0
+  return Math.round(
+    Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])) / 86_400_000,
+  )
+}
+
 /** 按本地日期把答题记录折成每日对错，按日期升序，只含有作答的日子。 */
 export function dailyStats(records: readonly AnswerRecord[]): DailyStat[] {
   const buckets = new Map<string, { total: number; correct: number }>()
@@ -129,23 +143,45 @@ export function pointStats(
     .sort((left, right) => rank(left.id) - rank(right.id))
 }
 
+/** 全部作答的累计正确率（0–1）；没有作答记 0。 */
+export function overallAccuracy(records: readonly AnswerRecord[]): number {
+  if (records.length === 0) return 0
+  return records.filter((record) => record.correct).length / records.length
+}
+
 /**
  * 每个知识点的三态。
  *
- * 判定只看掌握度与当前点：达标即已掌握；练过但没达标、或正在练的那个点算在学；
- * 其余算未解锁——路径规划只在先修达标后才选点，所以「没练过又不是当前点」的
- * 点实际上都还够不着，未解锁的说法与之一致。
+ * 「未解锁」就是字面意思：先修知识点还没全部达标，路径规划根本不会选到它。
+ * 反过来，先修已满足、自己还没掌握的点（含正在练的那个）算在学——它已经
+ * 够得着了，只是还没练到达标。所以判定同时看掌握度与先修边：只看掌握度的话，
+ * 图上画着先修边却不参与分色，三色与边会互相打架。
  */
 export function pointStates(
+  graph: KnowledgeGraph,
   progress: Progress,
   threshold: number,
 ): Map<string, PointState> {
+  const mastered = new Set(
+    progress.mastery
+      .filter((entry) => entry.mastery !== null && entry.mastery >= threshold)
+      .map((entry) => entry.knowledge_point.id),
+  )
+
+  const prerequisites = new Map<string, string[]>()
+  for (const edge of graph.edges) {
+    const sources = prerequisites.get(edge.target) ?? []
+    sources.push(edge.source)
+    prerequisites.set(edge.target, sources)
+  }
+
   const current = progress.knowledge_point.id
   const states = new Map<string, PointState>()
   for (const entry of progress.mastery) {
     const id = entry.knowledge_point.id
-    if (entry.mastery !== null && entry.mastery >= threshold) states.set(id, 'mastered')
-    else if (id === current || entry.mastery !== null) states.set(id, 'learning')
+    const unlocked = (prerequisites.get(id) ?? []).every((source) => mastered.has(source))
+    if (mastered.has(id)) states.set(id, 'mastered')
+    else if (id === current || entry.mastery !== null || unlocked) states.set(id, 'learning')
     else states.set(id, 'locked')
   }
   return states
