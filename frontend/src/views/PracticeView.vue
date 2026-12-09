@@ -7,12 +7,11 @@ import {
   fetchProgress,
   masteryPercent,
   streamTutorReply,
+  type Difficulty,
   type KnowledgePoint,
   type Progress,
 } from '../api'
 import { getLearnerId } from '../learner'
-
-type Difficulty = 'low' | 'medium' | 'high'
 
 interface Question {
   id: string

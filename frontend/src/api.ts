@@ -8,6 +8,9 @@ export interface KnowledgePoint {
   name: string
 }
 
+/** 难度档：低/中/高，出题与答题记录共用同一套取值。 */
+export type Difficulty = 'low' | 'medium' | 'high'
+
 export interface MasteryEntry {
   knowledge_point: KnowledgePoint
   /** 0–1 的滑动窗口正确率；null 表示还没练过、没有估计。 */
@@ -35,6 +38,52 @@ export async function fetchProgress(learnerId: string): Promise<Progress> {
 
 export function masteryPercent(mastery: number): number {
   return Math.round(mastery * 100)
+}
+
+/**
+ * 一条答题记录：题目快照、对错与作答时间（UTC ISO）。
+ *
+ * 学习分析的按日趋势、题量分布都由它折算——记录里本来就有时间戳，不需要
+ * 另加埋点，也不需要后端起聚合端点。
+ */
+export interface AnswerRecord {
+  question_id: string
+  question_stem: string
+  knowledge_point: KnowledgePoint
+  difficulty: Difficulty
+  answer: string
+  correct: boolean
+  answered_at: string
+}
+
+export async function fetchAnswers(learnerId: string): Promise<AnswerRecord[]> {
+  const response = await fetch('/api/answers', {
+    headers: { 'X-Learner-Id': learnerId },
+  })
+  if (!response.ok) throw new Error(`加载答题记录失败（${response.status}）`)
+  return (await response.json()) as AnswerRecord[]
+}
+
+export interface GraphEdge {
+  /** 先修知识点。 */
+  source: string
+  target: string
+}
+
+export interface GraphKnowledgePoint extends KnowledgePoint {
+  example: { stem: string; explanation: string }
+}
+
+/** 公共内容：知识点节点 + 先修边，知识图谱视图据此排版。 */
+export interface KnowledgeGraph {
+  knowledge_points: GraphKnowledgePoint[]
+  edges: GraphEdge[]
+}
+
+export async function fetchKnowledgeGraph(): Promise<KnowledgeGraph> {
+  const response = await fetch('/api/knowledge-graph')
+  if (!response.ok) throw new Error(`加载知识图谱失败（${response.status}）`)
+  return (await response.json()) as KnowledgeGraph
 }
 
 /** 流式答疑的最终结果：权威正文，以及它是不是兜底提示。 */
