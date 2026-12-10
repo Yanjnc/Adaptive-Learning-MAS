@@ -19,6 +19,13 @@ from datetime import UTC, datetime
 from app.db import connect, ensure_schema
 from app.models import KnowledgePoint
 
+MAX_TASK_TARGET_COUNT = 100
+"""一条学习任务的题量上限：拦住手滑多按一位数，正常布置远用不到。
+
+放在仓储这一层是因为两个入口都要它：布置任务的请求体校验（schemas）与
+AI 草案的题量夹取（task_advice）。
+"""
+
 
 @dataclass(frozen=True)
 class LearningTask:

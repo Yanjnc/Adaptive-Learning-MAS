@@ -153,6 +153,26 @@ def ensure_schema() -> None:
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_learning_tasks_guide ON learning_tasks (guide_id, id)"
         )
+        # 留言（#7）：指导者给学习者的单向留言，学习者只读。与 Tutor 对话分开存——
+        # 那一张是练习中按题的一问一答，这张是大人对孩子说的话，两者不共用一个历史。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS guide_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guide_id INTEGER NOT NULL,
+                learner_id TEXT NOT NULL,
+                text TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_guide_messages_learner "
+            "ON guide_messages (learner_id, id)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_guide_messages_guide ON guide_messages (guide_id, id)"
+        )
 
 
 def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:

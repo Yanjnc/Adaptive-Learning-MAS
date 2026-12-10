@@ -7,8 +7,10 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.coordinator import LearningProgress, TutorExchange
+from app.guide_messages import MAX_MESSAGE_CHARS, GuideMessage
 from app.models import AnswerRecord, Difficulty, Question
-from app.tasks import TaskProgress
+from app.task_advice import TaskDraft
+from app.tasks import MAX_TASK_TARGET_COUNT, TaskProgress
 from app.tutor_messages import TutorMessage
 
 
@@ -254,9 +256,6 @@ class BoundLearnerOut(BaseModel):
 
 # —— 学习任务与留言（#7）——
 
-MAX_TASK_TARGET_COUNT = 100
-"""一条学习任务的题量上限：拦住手滑多按一位数，正常布置远用不到。"""
-
 
 class TaskOut(BaseModel):
     """一条学习任务连同进度：学习者任务页与指导者任务页看的是同一条。
@@ -307,3 +306,68 @@ class TaskIn(BaseModel):
     knowledge_point_id: str = Field(min_length=1)
     target_count: int = Field(ge=1, le=MAX_TASK_TARGET_COUNT)
     due_at: datetime | None = None
+
+
+class TaskDraftIn(BaseModel):
+    """要 AI 起草一条任务时，指导者能提供的额外信息：学校进度（可不填）。
+
+    课表是指导者才知道的事实——系统看不到孩子这周在课堂上练什么，所以由人
+    补上这一格；模型据此挑点，挑完仍由人确认。
+    """
+
+    schedule_note: str = Field(default="", max_length=500)
+
+
+class TaskDraftOut(BaseModel):
+    """一条任务草案：练哪个知识点、多少题、依据是什么，以及它是不是降级来的。
+
+    ``degraded`` 为 true 表示模型没给出可用草案、这条是按系统规划兜底生成的；
+    指导者照样可以改，只是「AI 依据学情」这一层没有生效。
+    """
+
+    knowledge_point: KnowledgePointOut
+    target_count: int
+    reason: str
+    degraded: bool
+
+    @classmethod
+    def from_draft(cls, draft: TaskDraft) -> TaskDraftOut:
+        return cls(
+            knowledge_point=KnowledgePointOut(
+                id=draft.knowledge_point.id,
+                name=draft.knowledge_point.name,
+            ),
+            target_count=draft.target_count,
+            reason=draft.reason,
+            degraded=draft.degraded,
+        )
+
+
+class GuideMessageOut(BaseModel):
+    """一条留言：谁写的、写给谁、说了什么、何时写的。
+
+    学习者只读它，指导者发完也从同一个模型看到自己刚说的那句——两端看的是
+    同一条记录，不会一边说发出去了、一边没收到。
+    """
+
+    id: int
+    guide_name: str
+    learner_id: str
+    text: str
+    created_at: str
+
+    @classmethod
+    def from_message(cls, message: GuideMessage) -> GuideMessageOut:
+        return cls(
+            id=message.id,
+            guide_name=message.guide_name,
+            learner_id=message.learner_id,
+            text=message.text,
+            created_at=message.created_at,
+        )
+
+
+class GuideMessageIn(BaseModel):
+    """指导者要发的留言正文；空白与超长都在请求体这一层拦下。"""
+
+    text: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)

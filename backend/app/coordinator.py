@@ -107,6 +107,14 @@ class Coordinator:
         found = self._points.get(point_id)
         return None if found is None else KnowledgePoint(id=found.id, name=found.name)
 
+    def mastery_profile(self, learner_id: str) -> MasteryProfile:
+        """诊断阶段的结论：各知识点掌握度（AI 任务建议据此挑点、说依据）。
+
+        与学习循环用的是同一次诊断，所以「AI 建议练这个点」与「系统规划练这个点」
+        看到的是同一份学情，不会各说各话。
+        """
+        return self._locate(learner_id).profile
+
     def current_question(self, learner_id: str) -> Question:
         """诊断→规划→练习（出题）：当前知识点在它当前难度档上的下一道变式题。
 

@@ -11,10 +11,12 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.accounts import GuideAccount, is_bound
+from app.config import load_config
 from app.coordinator import Coordinator
 from app.guide_api import GUIDE
 from app.identity import learner_id_for
-from app.schemas import TaskIn, TaskOut
+from app.schemas import TaskDraftIn, TaskDraftOut, TaskIn, TaskOut
+from app.task_advice import NoPointToAssign, TaskAdvisor
 from app.tasks import (
     DuplicateOpenTask,
     TaskAlreadyCompleted,
@@ -59,13 +61,44 @@ def build_learner_task_router() -> APIRouter:
     return router
 
 
-def build_guide_task_router(coordinator: Coordinator) -> APIRouter:
+def build_guide_task_router(coordinator: Coordinator, advisor: TaskAdvisor) -> APIRouter:
     router = APIRouter(prefix="/guide")
 
     @router.get("/tasks", response_model=list[TaskOut])
     def assigned_tasks(guide: GuideAccount = GUIDE) -> list[TaskOut]:
         """已布置的任务与进度，最近布置的在前；已撤销的也列出来，带撤销时间。"""
         return [TaskOut.from_progress(entry) for entry in tasks_by_guide(guide.id)]
+
+    @router.post("/learners/{learner_id}/task-draft", response_model=TaskDraftOut)
+    def draft_task(
+        learner_id: str,
+        body: TaskDraftIn,
+        guide: GuideAccount = GUIDE,
+    ) -> TaskDraftOut:
+        """AI 任务建议：按学情与指导者填的学校进度起草一条任务，**不落库**。
+
+        「AI 建议、人拍板」（spec 实现决策 16）：这里只回草案，指导者在表单里
+        改过、点了确认（走 ``POST /guide/tasks``）才成为学习任务。模型不可用或
+        输出不合规时照常回 200，给一条按系统规划得出的确定性草案并标 ``degraded``
+        ——建议是辅助，连不上不该把布置任务这条路堵死。
+        """
+        if not is_bound(guide.id, learner_id):
+            raise HTTPException(status_code=404, detail="没有绑定这位学习者")
+        taken = frozenset(
+            entry.task.knowledge_point.id for entry in tasks_for_learner(learner_id) if entry.open
+        )
+        try:
+            draft = advisor.draft(
+                coordinator.mastery_profile(learner_id),
+                load_config(),
+                body.schedule_note,
+                taken,
+            )
+        except NoPointToAssign as exc:
+            raise HTTPException(
+                status_code=409, detail="可以布置的知识点都已有进行中的任务"
+            ) from exc
+        return TaskDraftOut.from_draft(draft)
 
     @router.post("/tasks", response_model=TaskOut, status_code=201)
     def assign_task(body: TaskIn, guide: GuideAccount = GUIDE) -> TaskOut:
