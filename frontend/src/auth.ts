@@ -5,6 +5,7 @@
 import { ref } from 'vue'
 
 import type { Progress } from './api'
+import { ApiError, apiRequest } from './http'
 import { getLearnerId } from './learner'
 
 export interface LearnerAccount {
@@ -24,48 +25,8 @@ export interface GuideAccount {
   username: string
 }
 
-export class AuthError extends Error {
-  readonly status: number
-
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-
 export const learnerAccount = ref<LearnerAccount | null>(null)
 export const guideAccount = ref<GuideAccount | null>(null)
-
-interface ApiOptions {
-  method?: string
-  body?: unknown
-  headers?: Record<string, string>
-}
-
-async function apiRequest<T>(path: string, options: ApiOptions = {}): Promise<T> {
-  const response = await fetch(path, {
-    method: options.method ?? 'GET',
-    credentials: 'same-origin',
-    headers:
-      options.body === undefined
-        ? options.headers
-        : { 'Content-Type': 'application/json', ...options.headers },
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  })
-  if (!response.ok) throw new AuthError(response.status, await errorDetail(response))
-  if (response.status === 204) return undefined as T
-  return (await response.json()) as T
-}
-
-async function errorDetail(response: Response): Promise<string> {
-  try {
-    const payload = (await response.json()) as { detail?: unknown }
-    if (typeof payload.detail === 'string') return payload.detail
-  } catch {
-    // 非 JSON 错误体（网关 502 一类）保留下面的通用提示。
-  }
-  return `请求失败（${response.status}）`
-}
 
 function learnerHeaders(): Record<string, string> {
   return { 'X-Learner-Id': getLearnerId() }
@@ -127,7 +88,7 @@ export async function loadGuideAccount(): Promise<GuideAccount | null> {
     guideAccount.value = account
     return account
   } catch (error) {
-    if (error instanceof AuthError && error.status === 401) {
+    if (error instanceof ApiError && error.status === 401) {
       guideAccount.value = null
       return null
     }
