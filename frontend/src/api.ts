@@ -3,6 +3,8 @@
  * 只收共享的；练习页私有的题目/例题/反馈类型留在各自视图里。
  */
 
+import { apiRequest } from './http'
+
 export interface KnowledgePoint {
   id: string
   name: string
@@ -23,6 +25,8 @@ export interface Progress {
   total_points: number
   completed: boolean
   mastery: MasteryEntry[]
+  /** 此刻排进学习循环的那条学习任务；null 表示没有任务、由系统规划选点。 */
+  task: Task | null
 }
 
 /** 掌握度达标线：权威值在后端 config.json（0.8）；API 未暴露该字段，前端取同值，改配置时两处一起动。 */
@@ -38,6 +42,45 @@ export async function fetchProgress(learnerId: string): Promise<Progress> {
 
 export function masteryPercent(mastery: number): number {
   return Math.round(mastery * 100)
+}
+
+/**
+ * 一条学习任务连同进度：学习者任务页、指导者任务页与练习页页首看的是同一条。
+ *
+ * `answered_count` 不是存下来的计数，而是布置之后在这个知识点上的作答数——
+ * 后端每次都从答题记录数出来，所以三处显示的数字不会互相漂。
+ */
+export interface Task {
+  id: number
+  learner_id: string
+  knowledge_point: KnowledgePoint
+  target_count: number
+  answered_count: number
+  completed: boolean
+  /** 截止时间（UTC ISO）；null 表示没设截止。 */
+  due_at: string | null
+  /** 布置它的指导者称呼。 */
+  guide_name: string
+  created_at: string
+  /** 撤销时间；null 表示没撤销。学习者任务页不显示撤销过的任务。 */
+  cancelled_at: string | null
+}
+
+export async function fetchTasks(learnerId: string): Promise<Task[]> {
+  return apiRequest<Task[]>('/api/tasks', { headers: { 'X-Learner-Id': learnerId } })
+}
+
+/** 一条留言：指导者写给孩子的话，学习者只读。 */
+export interface GuideMessage {
+  id: number
+  guide_name: string
+  learner_id: string
+  text: string
+  created_at: string
+}
+
+export async function fetchMessages(learnerId: string): Promise<GuideMessage[]> {
+  return apiRequest<GuideMessage[]>('/api/messages', { headers: { 'X-Learner-Id': learnerId } })
 }
 
 /**

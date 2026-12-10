@@ -1,7 +1,7 @@
 """指导者端端点（/guide 区）：注册登录、会话与凭邀请码添加学习者。
 
 指导者是独立账号，和匿名/注册学习者互不串号。绑定关系只回答「看谁的进度」，
-不学习者身份；管理别人的学习任务与留言留给后续工单（#7）。
+不学习者身份；管理别人的学习任务与留言在 ``task_api`` / ``message_api`` 里。
 """
 
 from __future__ import annotations
@@ -27,7 +27,9 @@ from app.accounts import (
 )
 from app.coordinator import Coordinator
 from app.identity import set_session_cookie
+from app.records import records_for_learner
 from app.schemas import (
+    AnswerRecordOut,
     BoundLearnerOut,
     CredentialsIn,
     GuideAuthOut,
@@ -154,5 +156,19 @@ def build_guide_router(coordinator: Coordinator) -> APIRouter:
         if not is_bound(guide.id, learner_id):
             raise HTTPException(status_code=404, detail="没有绑定这位学习者")
         return ProgressOut.from_progress(coordinator.progress(learner_id))
+
+    @router.get("/learners/{learner_id}/answers", response_model=list[AnswerRecordOut])
+    def learner_answers(
+        learner_id: str,
+        guide: GuideAccount = GUIDE,
+    ) -> list[AnswerRecordOut]:
+        """指导者看某位已绑定学习者的练习记录明细（Story 13 收尾），按作答先后。
+
+        与学习者自己的 ``GET /api/answers`` 是同一份记录、同一个模型：指导者看到
+        的题面、作答与对错，就是孩子刚才做的那道，不另算一套。
+        """
+        if not is_bound(guide.id, learner_id):
+            raise HTTPException(status_code=404, detail="没有绑定这位学习者")
+        return [AnswerRecordOut.from_record(record) for record in records_for_learner(learner_id)]
 
     return router

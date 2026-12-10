@@ -7,8 +7,10 @@ import { applyFontScale, FONT_OPTIONS, loadFontScale, type FontScale } from './f
 import { getLearnerId, shortLearnerId } from './learner'
 import AnalyticsView from './views/AnalyticsView.vue'
 import AuthView from './views/AuthView.vue'
+import MessagesView from './views/MessagesView.vue'
 import PracticeView from './views/PracticeView.vue'
 import SettingsView from './views/SettingsView.vue'
+import TasksView from './views/TasksView.vue'
 
 type ViewId = 'practice' | 'analytics' | 'tasks' | 'messages' | 'settings' | 'auth'
 
@@ -16,15 +18,14 @@ interface NavItem {
   id: ViewId
   icon: string
   label: string
-  phase?: string
 }
 
-/** 学习者端侧栏（spec 实现决策 14）：任务/留言/登录注册属完整范围，先占位标明。 */
+/** 学习者端侧栏（spec 实现决策 14）：六页都已落地，不再有占位项。 */
 const NAV: NavItem[] = [
   { id: 'practice', icon: '✏️', label: '练习' },
   { id: 'analytics', icon: '📊', label: '学习分析' },
-  { id: 'tasks', icon: '✅', label: '任务', phase: '完整范围' },
-  { id: 'messages', icon: '💬', label: '留言', phase: '完整范围' },
+  { id: 'tasks', icon: '✅', label: '任务' },
+  { id: 'messages', icon: '💬', label: '留言' },
   { id: 'settings', icon: '⚙️', label: '设置' },
   { id: 'auth', icon: '🔑', label: '登录 / 注册' },
 ]
@@ -36,11 +37,6 @@ const TITLES: Record<ViewId, string> = {
   messages: '留言',
   settings: '设置',
   auth: '账号',
-}
-
-const PLACEHOLDERS: Partial<Record<ViewId, { issue: string; note: string }>> = {
-  tasks: { issue: '#7', note: '指导者布置的学习任务与完成进度，完整范围交付。' },
-  messages: { issue: '#7', note: '收到指导者的留言（只读），完整范围交付。' },
 }
 
 const view = ref<ViewId>('practice')
@@ -91,7 +87,6 @@ function setFont(scale: FontScale): void {
           <span class="side-label side-text">
             {{ item.id === 'auth' ? authLabel : item.label }}
           </span>
-          <span v-if="item.phase" class="phase side-label side-text">{{ item.phase }}</span>
         </button>
       </nav>
       <div class="side-foot">
@@ -128,6 +123,8 @@ function setFont(scale: FontScale): void {
       <div class="content">
         <PracticeView v-if="view === 'practice'" @navigate="view = $event" />
         <AnalyticsView v-else-if="view === 'analytics'" />
+        <TasksView v-else-if="view === 'tasks'" @navigate="view = $event" />
+        <MessagesView v-else-if="view === 'messages'" />
         <SettingsView
           v-else-if="view === 'settings'"
           :font-scale="fontScale"
@@ -135,15 +132,6 @@ function setFont(scale: FontScale): void {
           @navigate="view = $event"
         />
         <AuthView v-else-if="view === 'auth'" @navigate="view = $event" />
-        <section v-else class="placeholder">
-          <div class="page-title">{{ TITLES[view] }}</div>
-          <div class="callout tip">
-            <span class="ci">💡</span>
-            <div>
-              {{ PLACEHOLDERS[view]?.note }}（对应 issue {{ PLACEHOLDERS[view]?.issue }}）
-            </div>
-          </div>
-        </section>
       </div>
     </main>
   </div>
@@ -221,7 +209,6 @@ function setFont(scale: FontScale): void {
 .side-item:hover { background: var(--hover); }
 .side-item.active { background: var(--hover); font-weight: 600; }
 .side-item .ic { width: 1.25rem; text-align: center; flex: none; }
-.side-item .phase { margin-left: auto; font-size: 0.6875rem; color: var(--text3); }
 
 .side-foot { margin-top: auto; border-top: 1px solid var(--line); padding-top: 0.5rem; }
 .side-guide {

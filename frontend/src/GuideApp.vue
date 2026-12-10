@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
-import { MASTERY_THRESHOLD, masteryPercent, type Progress } from './api'
+import { MASTERY_THRESHOLD, masteryPercent, type AnswerRecord, type Progress } from './api'
 import {
-  AuthError,
   bindLearner,
   fetchGuideProgress,
   guideAccount,
@@ -15,20 +14,34 @@ import {
   unbindLearner,
   type BoundLearner,
 } from './auth'
+import { fetchLearnerAnswers } from './guide'
+import GuideMessagesView from './views/guide/GuideMessagesView.vue'
+import GuideTasksView from './views/guide/GuideTasksView.vue'
+import { ApiError } from './http'
+import { formatMoment } from './time'
 
 const emit = defineEmits<{ back: [] }>()
 
-const page = ref<'overview' | 'system'>('overview')
+const page = ref<'overview' | 'tasks' | 'messages' | 'system'>('overview')
 const inviteCode = ref('')
 const learners = ref<BoundLearner[]>([])
 const selected = ref<Progress | null>(null)
 const selectedName = ref('')
+const records = ref<AnswerRecord[]>([])
 const error = ref('')
 const busy = ref(false)
 const regName = ref('')
 const regPassword = ref('')
 const loginName = ref('')
 const loginPassword = ref('')
+
+/** 顶栏页名：教学组三页 + 系统组。 */
+const TITLES: Record<typeof page.value, string> = {
+  overview: '总览',
+  tasks: '任务',
+  messages: '留言',
+  system: '系统工具',
+}
 
 async function refresh(): Promise<void> {
   learners.value = await loadBoundLearners()
@@ -40,7 +53,7 @@ async function run(action: () => Promise<unknown>): Promise<void> {
   try {
     await action()
   } catch (caught) {
-    error.value = caught instanceof AuthError ? caught.message : '网络异常，请稍后再试'
+    error.value = caught instanceof ApiError ? caught.message : '网络异常，请稍后再试'
   } finally {
     busy.value = false
   }
@@ -65,6 +78,7 @@ function logout(): void {
     await logoutGuide()
     learners.value = []
     selected.value = null
+    records.value = []
   })
 }
 
@@ -84,17 +98,35 @@ function remove(entry: BoundLearner): void {
   if (!window.confirm(`要解除与「${entry.username}」的绑定吗？这位学习者仍能照常练习。`)) return
   void run(async () => {
     await unbindLearner(entry.learner_id)
-    if (selectedName.value === entry.username) selected.value = null
+    if (selectedName.value === entry.username) {
+      selected.value = null
+      records.value = []
+    }
     await refresh()
   })
 }
 
 function showProgress(entry: BoundLearner): void {
   void run(async () => {
-    selected.value = await fetchGuideProgress(entry.learner_id)
+    // 掌握度与练习记录一起取：Story 13 要的两样东西在同一处给到。
+    const [progress, answers] = await Promise.all([
+      fetchGuideProgress(entry.learner_id),
+      fetchLearnerAnswers(entry.learner_id),
+    ])
+    selected.value = progress
+    records.value = answers
     selectedName.value = entry.username
   })
 }
+
+/** 练习记录明细默认只看最近若干条：这里是用来看「刚才那道题」，不是完整台账。 */
+const RECENT_RECORDS = 10
+const showAllRecords = ref(false)
+const shownRecords = computed(() =>
+  showAllRecords.value
+    ? [...records.value].reverse()
+    : records.value.slice(-RECENT_RECORDS).reverse(),
+)
 
 onMounted(() => {
   void run(async () => {
@@ -124,6 +156,22 @@ onMounted(() => {
         >
           <span class="ic">📋</span><span class="side-text">总览</span>
         </button>
+        <button
+          class="side-item"
+          :class="{ active: page === 'tasks' }"
+          type="button"
+          @click="page = 'tasks'"
+        >
+          <span class="ic">✅</span><span class="side-text">任务</span>
+        </button>
+        <button
+          class="side-item"
+          :class="{ active: page === 'messages' }"
+          type="button"
+          @click="page = 'messages'"
+        >
+          <span class="ic">💬</span><span class="side-text">留言</span>
+        </button>
         <div class="group-title side-text">系统组</div>
         <button
           class="side-item"
@@ -138,7 +186,7 @@ onMounted(() => {
 
     <main class="main">
       <header class="topbar">
-        <h1>{{ page === 'overview' ? '总览' : '系统工具' }}</h1>
+        <h1>{{ TITLES[page] }}</h1>
         <div class="spacer"></div>
         <button class="btn ghost" type="button" @click="emit('back')">返回学习者端</button>
         <button class="btn ghost" type="button" :disabled="busy" @click="logout">退出登录</button>
@@ -201,7 +249,35 @@ onMounted(() => {
               </div>
             </div>
           </div>
+
+          <details v-if="selected" class="blk">
+            <summary>🧾 {{ selectedName }} 的练习记录（{{ records.length }} 条）</summary>
+            <div class="blk-body">
+              <p v-if="records.length === 0" class="dim">还没有练习记录。</p>
+              <template v-else>
+                <div v-for="record in shownRecords" :key="record.question_id" class="record-row">
+                  <span class="tag" :class="record.correct ? 'ok' : 'bad'">
+                    {{ record.correct ? '对' : '错' }}
+                  </span>
+                  <span class="record-stem">{{ record.question_stem }}</span>
+                  <span class="tiny">{{ record.knowledge_point.name }} · 作答 {{ record.answer }}</span>
+                  <span class="tiny">{{ formatMoment(record.answered_at) }}</span>
+                </div>
+                <button
+                  v-if="records.length > RECENT_RECORDS"
+                  class="link-btn"
+                  type="button"
+                  @click="showAllRecords = !showAllRecords"
+                >
+                  {{ showAllRecords ? '只看最近' : `展开全部 ${records.length} 条` }}
+                </button>
+              </template>
+            </div>
+          </details>
         </template>
+
+        <GuideTasksView v-else-if="page === 'tasks'" :learners="learners" />
+        <GuideMessagesView v-else-if="page === 'messages'" :learners="learners" />
 
         <section v-else class="placeholder">
           <div class="page-title">系统工具</div>
@@ -288,6 +364,9 @@ onMounted(() => {
 .guide-auth { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
 .mastery-row { display: flex; align-items: center; gap: 0.625rem; padding: 0.1875rem 0; }
 .mastery-row .name { width: 9rem; font-size: var(--meta2); }
+.record-row { display: flex; flex-wrap: wrap; gap: 0.375rem 0.625rem; align-items: baseline; padding: 0.3125rem 0; }
+.record-row + .record-row { border-top: 1px solid var(--line); }
+.record-stem { font-size: var(--meta2); }
 @media (max-width: 768px) {
   .sidebar { width: 3.5rem; }
   .side-text { display: none; }
