@@ -14,7 +14,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
 from app.content import load_knowledge_graph
-from app.coordinator import Coordinator, QuestionMoved, TutorExchange, UnknownQuestion
+from app.coordinator import (
+    Coordinator,
+    QuestionMoved,
+    SolutionLocked,
+    TutorExchange,
+    UnknownQuestion,
+)
 from app.identity import learner_id_for
 from app.records import records_for_learner
 from app.schemas import (
@@ -29,6 +35,7 @@ from app.schemas import (
     KnowledgePointOut,
     ProgressOut,
     QuestionOut,
+    SolutionOut,
     TutorAskIn,
     TutorMessageOut,
     TutorReplyOut,
@@ -73,23 +80,45 @@ def build_router(coordinator: Coordinator) -> APIRouter:
         """当前知识点的练习题。"""
         return QuestionOut.from_question(coordinator.current_question(learner_id))
 
-    @router.post("/answers", response_model=FeedbackOut)
+    @router.post("/answers", response_model=FeedbackOut, response_model_exclude_none=True)
     def submit_answer(
         submission: AnswerIn,
         learner_id: str = Depends(learner_id_for),
     ) -> FeedbackOut:
-        """提交作答，立即返回对错；是否换点由协调者按掌握度重新规划。
+        """提交作答，立即返回对错；答对时一并附上完整解题步骤。
 
         ``question_id`` 与当前题不符即 409「这题已翻页」且不落记录：同一道题
         重复提交只会成功一次，停在不刷新的旧页面上作答也不会判到新题上。
+
+        答错时响应里不出现 ``solution`` 字段（``response_model_exclude_none``），
+        所以未点「看步骤」前任何判分响应都不含答案与步骤；要看步骤得走下面的
+        ``GET /api/questions/{question_id}/solution``。
         """
         try:
-            correct = coordinator.submit_answer(
+            result = coordinator.submit_answer(
                 learner_id, submission.question_id, submission.answer
             )
         except QuestionMoved as moved:
             raise HTTPException(status_code=409, detail="这题已翻页") from moved
-        return FeedbackOut(correct=correct)
+        return FeedbackOut(correct=result.correct, solution=result.solution)
+
+    @router.get("/questions/{question_id}/solution", response_model=SolutionOut)
+    def get_solution(
+        question_id: str,
+        learner_id: str = Depends(learner_id_for),
+    ) -> SolutionOut:
+        """按题取回解题步骤：答错后学习者主动「看步骤」才调用这一步。
+
+        题目不存在或该学习者还没作答过这道题都回 404：后者防止绕过「先自己算
+        一算」，直接凭题目 ID 要答案。响应只含步骤，不含答案与题面。
+        """
+        try:
+            solution = coordinator.reveal_solution(learner_id, question_id)
+        except SolutionLocked as locked:
+            raise HTTPException(status_code=404, detail="先作答才能查看解题步骤") from locked
+        except UnknownQuestion as unknown:
+            raise HTTPException(status_code=404, detail="找不到这道题") from unknown
+        return SolutionOut(solution=solution)
 
     @router.get("/progress", response_model=ProgressOut)
     def get_current_progress(

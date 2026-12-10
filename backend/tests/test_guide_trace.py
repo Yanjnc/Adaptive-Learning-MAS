@@ -21,9 +21,13 @@ from app.providers.fake import ScriptedProvider
 GUIDE_CREDENTIALS = {"username": "导师小王", "password": "password123"}
 LEARNER_HEADERS = {"X-Learner-Id": "learner-a"}
 # 算式与答案对不上的坏输出：校验门必拒（独立于轨迹埋点的事实）。
-BAD_OUTPUT = json.dumps({"stem": "2 + 5 = ?", "answer": 8}, ensure_ascii=False)
+BAD_OUTPUT = json.dumps(
+    {"stem": "2 + 5 = ?", "answer": 8, "solution": "2 + 5 = 8"}, ensure_ascii=False
+)
 # 合法变式题与「直接说出答案」的 Tutor 回复：答案 7 只出现在后者的泄题文本里。
-GOOD_OUTPUT = json.dumps({"stem": "2 + 5 = ?", "answer": 7}, ensure_ascii=False)
+GOOD_OUTPUT = json.dumps(
+    {"stem": "2 + 5 = ?", "answer": 7, "solution": "2 + 5 = 7"}, ensure_ascii=False
+)
 REVEALING = "这道题很简单，答案是 7。"
 
 
