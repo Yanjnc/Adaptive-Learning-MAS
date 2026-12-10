@@ -218,7 +218,7 @@ curl -s -b /tmp/guide.txt 'http://127.0.0.1:8000/guide/trace?learner_id=<匿名 
 
 鉴权口径已实测（2026-12-09）：无凭证 401、注册/登录后 200、`?learner_id=` 未绑定 404、绑定后 200——与 `/guide` 区其余端点共用同一道 `require_guide` 闸门，**没有**另一套 `X-Guide-Token` 头。
 
-看一份轨迹时对三件事：① 最新一行的 `ts`、`question_id` 是不是刚才那次调用、屏幕上那道题；② 有 key 时 `provider=deepseek` + `outcome=ok`，不配 key 时 `provider=missing_key` + `outcome=degraded` 且 `degraded_reason` 有内容；③ **字段完整率**——逐行数 13 个字段，除 `degraded_reason`（仅在 `outcome=ok`/`failed` 时可为空）外都要求非空，完整率 = 非空字段数 / 期望字段数，对本次取回的行取平均。有 key 与无 key 各录一轮再报数字；**具体数值以评审前实测为准**，本工单不写死。
+看一份轨迹时对三件事：① 最新一行的 `ts`、`question_id` 是不是刚才那次调用、屏幕上那道题；② 有 key 时 `provider=deepseek` + `outcome=ok`，不配 key 时 `provider=missing_key` + `outcome=degraded` 且 `degraded_reason` 有内容；③ **字段完整率**——按**适用字段**统计：逐行数 13 个字段，`degraded_reason` 只在 `outcome=degraded` 时适用，`output_summary` 在 provider 未产出任何内容时（缺 key / 故障 / 空回复）不适用、不计入分母；其余字段一律要求非空。完整率 = 非空字段数 / 适用字段数。有 key 与无 key 各录一轮再报数字；**具体数值以评审前实测为准**，本工单不写死。
 
 ## 评审当天 runbook（导师评审包 D4）
 
