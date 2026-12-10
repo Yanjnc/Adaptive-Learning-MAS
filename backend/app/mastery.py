@@ -50,7 +50,11 @@ class MasteryProfile:
     def recent_attempts(self, point_id: str, window_size: int) -> list[RecentAttempt]:
         """滑动窗口里的最近作答，旧→新：与掌握度估计同一批事实，逐条展示用（#13）。"""
         return [
-            RecentAttempt(question_id=record.question_id, correct=record.correct, ts=record.answered_at)
+            RecentAttempt(
+                question_id=record.question_id,
+                correct=record.correct,
+                ts=record.answered_at,
+            )
             for record in self.answers_for(point_id)[-window_size:]
         ]
 

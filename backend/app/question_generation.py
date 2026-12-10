@@ -27,7 +27,16 @@ SYSTEM_PROMPT = (
 
 
 class QuestionGenerationError(Exception):
-    """连续多次生成都未通过校验或 provider 一直报错。"""
+    """连续多次生成都未通过校验或 provider 一直报错。
+
+    ``attempts`` 是已经用掉的尝试次数：协调者的降级埋点据此把兜底行接在重试
+    序号之后（轨迹的 attempt 不重号）。默认 0 覆盖「连降级都做不出」的抛法
+    ——例题结构解析不了时一次尝试都没发生。
+    """
+
+    def __init__(self, message: str, *, attempts: int = 0) -> None:
+        super().__init__(message)
+        self.attempts = attempts
 
 
 @dataclass(frozen=True)
@@ -46,7 +55,11 @@ class QuestionGenerator:
         self._max_attempts = max_attempts
 
     def generate(
-        self, point: KnowledgePointNode, difficulty: Difficulty, *, trace: TraceContext | None = None
+        self,
+        point: KnowledgePointNode,
+        difficulty: Difficulty,
+        *,
+        trace: TraceContext | None = None,
     ) -> QuestionDraft:
         """生成并校验一道题；每次尝试都重新调用 provider。
 
@@ -60,39 +73,68 @@ class QuestionGenerator:
 
         for attempt in range(self._max_attempts):
             started = time.perf_counter()
+            # 每轮先置空再调 provider：provider 可能在 complete 内部就抛
+            # LLMOutputError（DeepSeek 返回空内容），那时根本不存在「拿到的原文」，
+            # 摘要应如实为空，而不是沿用上一轮的 raw 或未绑定。
+            raw = ""
             try:
                 raw = self._provider.complete(request)
                 draft = _parse_draft(raw)
                 validate_question(draft.stem, draft.answer, band)
             except LLMOutputError as exc:
+                # 两种事实共用这个异常类型：拿到文本但被解析拒绝 → failed（会重试）；
+                # provider 压根没给出文本（空回复）→ degraded，与 Tutor 同一口径。
+                outcome = "failed" if raw.strip() else "degraded"
                 record_outcome(
-                    trace, attempt=attempt, started=started, provider=self._provider.provider_name,
-                    outcome="failed", degraded_reason=str(exc), output_summary=raw,
+                    trace,
+                    attempt=attempt,
+                    started=started,
+                    provider=self._provider.provider_name,
+                    outcome=outcome,
+                    degraded_reason=str(exc),
+                    output_summary=raw,
                 )
                 last_error = str(exc)
                 continue
             except QuestionInvalid as exc:
                 record_outcome(
-                    trace, attempt=attempt, started=started, provider=self._provider.provider_name,
-                    outcome="failed", degraded_reason=str(exc), output_summary=raw,
+                    trace,
+                    attempt=attempt,
+                    started=started,
+                    provider=self._provider.provider_name,
+                    outcome="failed",
+                    degraded_reason=str(exc),
+                    output_summary=raw,
                 )
                 last_error = str(exc)
                 continue
             except LLMProviderError as exc:
                 record_outcome(
-                    trace, attempt=attempt, started=started, provider=self._provider.provider_name,
-                    outcome="degraded", degraded_reason=str(exc), output_summary="",
+                    trace,
+                    attempt=attempt,
+                    started=started,
+                    provider=self._provider.provider_name,
+                    outcome="degraded",
+                    degraded_reason=str(exc),
+                    output_summary="",
                 )
                 last_error = str(exc)
                 continue
 
             record_outcome(
-                trace, attempt=attempt, started=started, provider=self._provider.provider_name,
-                outcome="ok", degraded_reason=None, output_summary=draft.stem,
+                trace,
+                attempt=attempt,
+                started=started,
+                provider=self._provider.provider_name,
+                outcome="ok",
+                degraded_reason=None,
+                output_summary=draft.stem,
             )
             return draft
 
-        raise QuestionGenerationError(f"连续 {self._max_attempts} 次出题失败：{last_error}")
+        raise QuestionGenerationError(
+            f"连续 {self._max_attempts} 次出题失败：{last_error}", attempts=self._max_attempts
+        )
 
 
 def build_request(point: KnowledgePointNode, difficulty: Difficulty) -> LLMRequest:

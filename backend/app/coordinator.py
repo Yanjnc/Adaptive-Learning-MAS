@@ -8,10 +8,11 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Generator
 from dataclasses import dataclass
 
-from app.agent_traces import TraceContext
+from app.agent_traces import TraceContext, record_outcome
 from app.config import load_config
 from app.difficulty import practice_slot
 from app.generated import (
@@ -143,7 +144,9 @@ class Coordinator:
                 trace=TraceContext(
                     agent="question_gen",
                     learner_id=learner_id,
-                    question_id=generated_question_id(located.point.id, slot.difficulty, slot.served),
+                    question_id=generated_question_id(
+                        located.point.id, slot.difficulty, slot.served
+                    ),
                     knowledge_point=located.point.id,
                     difficulty=slot.difficulty.value,
                     input_kind="question_generation",
@@ -173,14 +176,26 @@ class Coordinator:
         出题位随作答推进，下一个位会重新尝试 LLM，所以降级是逐位、可自愈的。
 
         ``trace`` 由协调者构造（只有它同时知道学习者与出题位），交给出题智能体
-        在 provider 调用边界记轨迹；降级本身（fallback_draft）的埋点在 D2 补。
+        在 provider 调用边界记轨迹。降级本身也记一行（#13 D2）：provider=fallback、
+        outcome=degraded，attempt 接在重试序号之后，摘要就是实际下发的降级题面
+        ——时间线不能只有一串失败却没有「最后用了兜底」这一行。
         """
         generator = QuestionGenerator(self._provider, max_attempts=max_attempts)
         try:
             draft = generator.generate(point, difficulty, trace=trace)
             source = "llm"
-        except QuestionGenerationError:
+        except QuestionGenerationError as exc:
+            started = time.perf_counter()
             draft = fallback_draft(point, difficulty, slot)
+            record_outcome(
+                trace,
+                attempt=exc.attempts,
+                started=started,
+                provider="fallback",
+                outcome="degraded",
+                degraded_reason=str(exc),
+                output_summary=draft.stem,
+            )
             source = "fallback"
 
         return save_generated(
@@ -409,7 +424,9 @@ class Coordinator:
         located = self._locate(learner_id)
         config = load_config()
         mastered = sum(
-            1 for estimate in located.profile.mastery.values() if estimate >= config.mastery_threshold
+            1
+            for estimate in located.profile.mastery.values()
+            if estimate >= config.mastery_threshold
         )
         return LearningProgress(
             knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),

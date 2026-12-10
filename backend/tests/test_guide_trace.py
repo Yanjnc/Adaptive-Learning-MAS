@@ -14,12 +14,16 @@ from conftest import Learner
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.providers import LLMTimeoutError
 from app.providers.fake import ScriptedProvider
 
 GUIDE_CREDENTIALS = {"username": "导师小王", "password": "password123"}
 LEARNER_HEADERS = {"X-Learner-Id": "learner-a"}
 # 算式与答案对不上的坏输出：校验门必拒（独立于轨迹埋点的事实）。
 BAD_OUTPUT = json.dumps({"stem": "2 + 5 = ?", "answer": 8}, ensure_ascii=False)
+# 合法变式题与「直接说出答案」的 Tutor 回复：答案 7 只出现在后者的泄题文本里。
+GOOD_OUTPUT = json.dumps({"stem": "2 + 5 = ?", "answer": 7}, ensure_ascii=False)
+REVEALING = "这道题很简单，答案是 7。"
 
 
 def register_guide(client: TestClient) -> None:
@@ -33,6 +37,20 @@ def fetch_traces(client: TestClient, query: str = "") -> list[dict[str, Any]]:
     response = client.get(f"/guide/trace{query}")
     assert response.status_code == 200, response.text
     return cast(list[dict[str, Any]], response.json())
+
+
+def done_payload(response: Any) -> dict[str, Any]:
+    """取 SSE 流最后一条 done 事件的 data：客户端以它为准，轨迹断言也以它为准。"""
+    assert response.status_code == 200, response.text
+    blocks = [block for block in response.text.split("\n\n") if block.strip()]
+    name, payload = "", ""
+    for line in blocks[-1].splitlines():
+        if line.startswith("event: "):
+            name = line.removeprefix("event: ")
+        elif line.startswith("data: "):
+            payload = line.removeprefix("data: ")
+    assert name == "done", response.text
+    return cast(dict[str, Any], json.loads(payload))
 
 
 def test_trace_requires_guide_session(client: TestClient) -> None:
@@ -83,7 +101,8 @@ def test_missing_key_records_degraded_traces(db_path: Path, monkeypatch) -> None
 
     真实装配（不注入 provider）且环境里没有 DEEPSEEK_API_KEY：占位 provider
     调用即抛结构化错误，重试三次就是三行 degraded 轨迹，原因必填、摘要为空
-    ——宁可有据可查的 degraded，也不伪造一行 ok。
+    ——宁可有据可查的 degraded，也不伪造一行 ok。D2 起末尾再接一行兜底行
+    （provider=fallback，见下一条测试），三次失败与「最后用了兜底」同时可见。
     """
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     with TestClient(create_app()) as client:
@@ -94,9 +113,11 @@ def test_missing_key_records_degraded_traces(db_path: Path, monkeypatch) -> None
         register_guide(client)
         traces = fetch_traces(client)
 
-    assert len(traces) == 3
-    assert [trace["attempt"] for trace in traces] == [2, 1, 0]  # 新行在前
-    for trace in traces:
+    assert len(traces) == 4
+    assert [trace["attempt"] for trace in traces] == [3, 2, 1, 0]  # 新行在前
+    assert traces[0]["provider"] == "fallback"
+    assert traces[0]["outcome"] == "degraded"
+    for trace in traces[1:]:
         assert trace["agent"] == "question_gen"
         assert trace["outcome"] == "degraded"
         assert trace["provider"] == "missing_key"
@@ -108,7 +129,8 @@ def test_validation_rejection_records_failed_traces(db_path: Path) -> None:
     """产出被校验门拒绝记 failed：每次重试一行，拒绝原因与被拒原文都留痕。
 
     failed 不是 degraded：provider 出了东西但被校验门打回（还会重试），
-    与「provider 根本不可用」是两种事实，轨迹要分得开。
+    与「provider 根本不可用」是两种事实，轨迹要分得开。重试耗尽后的那一行
+    兜底（D2）provider=fallback、outcome=degraded，不与被拒原文混为一谈。
     """
     provider = ScriptedProvider([BAD_OUTPUT] * 3)
 
@@ -117,9 +139,10 @@ def test_validation_rejection_records_failed_traces(db_path: Path) -> None:
         register_guide(client)
         traces = fetch_traces(client)
 
-    assert [trace["outcome"] for trace in traces] == ["failed"] * 3
-    assert [trace["attempt"] for trace in traces] == [2, 1, 0]
-    for trace in traces:
+    assert [trace["outcome"] for trace in traces] == ["degraded", "failed", "failed", "failed"]
+    assert [trace["attempt"] for trace in traces] == [3, 2, 1, 0]
+    assert traces[0]["provider"] == "fallback"
+    for trace in traces[1:]:
         assert trace["agent"] == "question_gen"
         assert trace["provider"] == "scripted"
         assert trace["degraded_reason"]
@@ -219,3 +242,152 @@ def test_trace_learner_filter_requires_a_bound_learner(
 
     traces = fetch_traces(client, "?learner_id=learner-a")
     assert [trace["learner_id"] for trace in traces] == ["learner-a"]
+
+
+def test_question_retries_exhausted_records_a_fallback_trace(db_path: Path) -> None:
+    """出题重试耗尽（#13 D2）：时间线末尾还有一行「最后用了兜底」。
+
+    三次 degraded 只说「provider 试过三次都不行」，没说学习者最后拿到的是什么；
+    降级行补上这个事实：provider=fallback、outcome=degraded、原因必填，attempt
+    接在重试序号之后（0/1/2 之后是 3），摘要就是实际下发的降级题面。指导者据此
+    能解释「孩子正在做的这道题」从哪来，而不是只看到一串失败。
+    """
+    provider = ScriptedProvider([LLMTimeoutError("模拟超时")] * 3)
+
+    with TestClient(create_app(provider=provider)) as client:
+        question = client.get("/api/question", headers=LEARNER_HEADERS).json()
+        assert question["degraded"] is True
+        register_guide(client)
+        traces = fetch_traces(client)
+
+    assert len(traces) == 4
+    assert [trace["attempt"] for trace in traces] == [3, 2, 1, 0]  # 新行在前
+    assert [trace["outcome"] for trace in traces[1:]] == ["degraded"] * 3
+    assert [trace["provider"] for trace in traces[1:]] == ["scripted"] * 3
+
+    fallback_row = traces[0]
+    assert fallback_row["agent"] == "question_gen"
+    assert fallback_row["provider"] == "fallback"
+    assert fallback_row["outcome"] == "degraded"
+    assert fallback_row["degraded_reason"]
+    assert fallback_row["question_id"] == question["id"]
+    assert fallback_row["knowledge_point"] == "add-within-10"
+    assert fallback_row["difficulty"] == "medium"
+    assert fallback_row["output_summary"] == question["stem"]
+    assert fallback_row["latency_ms"] >= 0
+
+
+def test_tutor_leak_guard_records_a_degraded_trace(db_path: Path) -> None:
+    """泄题护栏命中（非流式，D2）：记一行 degraded，不记 ok 也不漏记。
+
+    学习者看到的不是模型的原话，而是后端换上的兜底提示；轨迹要如实说这次
+    走了兜底，并落实际下发的那段话——指导者看到的回复与轨迹行对得上。
+    """
+    provider = ScriptedProvider([GOOD_OUTPUT, REVEALING])
+
+    with TestClient(create_app(provider=provider)) as client:
+        response = client.post(
+            "/api/tutor", headers=LEARNER_HEADERS, json={"message": "答案是什么"}
+        )
+        assert response.status_code == 200, response.text
+        reply = cast(dict[str, Any], response.json())
+        assert reply["degraded"] is True
+        assert "答案是 7" not in reply["reply"]
+        register_guide(client)
+        traces = fetch_traces(client)
+
+    assert len(traces) == 2  # 出题 ok + 答疑（护栏命中）
+    tutor_row = traces[0]
+    assert tutor_row["agent"] == "tutor"
+    assert tutor_row["outcome"] == "degraded"
+    assert tutor_row["provider"] == "scripted"
+    assert tutor_row["attempt"] == 0
+    assert tutor_row["input_kind"] == "tutor_reply"
+    assert tutor_row["degraded_reason"]
+    assert tutor_row["question_id"] == "gen:add-within-10:medium:0"
+    assert tutor_row["output_summary"] == reply["reply"]
+
+
+def test_tutor_stream_leak_records_a_degraded_trace(db_path: Path) -> None:
+    """泄题护栏命中（流式，D2）：中途被截断换成兜底提示，轨迹同样记 degraded。
+
+    流式与非流式是两条代码路径；只给非流式补埋点，评委会在 SSE 时间线上
+    看到一条 ok 而学习者实际收到的是兜底提示——两处必须一致。
+    """
+    provider = ScriptedProvider([GOOD_OUTPUT, REVEALING])
+
+    with TestClient(create_app(provider=provider)) as client:
+        response = client.post(
+            "/api/tutor/stream", headers=LEARNER_HEADERS, json={"message": "答案是什么"}
+        )
+        done = done_payload(response)
+        assert done["degraded"] is True
+        assert "答案是 7" not in done["text"]
+        register_guide(client)
+        traces = fetch_traces(client)
+
+    tutor_row = traces[0]
+    assert tutor_row["agent"] == "tutor"
+    assert tutor_row["outcome"] == "degraded"
+    assert tutor_row["input_kind"] == "tutor_stream"
+    assert tutor_row["degraded_reason"]
+    assert tutor_row["output_summary"] == done["text"]
+
+
+def test_tutor_provider_failure_records_a_degraded_trace(db_path: Path) -> None:
+    """Tutor 调用失败（非流式，D1 埋点保持）：一行 degraded，原因写清故障。
+
+    兜底提示是后端自己拼的，provider 什么也没给出——摘要因此为空，原因记
+    provider 的错误文本，评委会看得出这是「调用不通」而不是「模型答得不好」。
+    """
+    provider = ScriptedProvider([GOOD_OUTPUT, LLMTimeoutError("模拟超时")])
+
+    with TestClient(create_app(provider=provider)) as client:
+        response = client.post("/api/tutor", headers=LEARNER_HEADERS, json={"message": "帮帮我"})
+        assert response.status_code == 200, response.text
+        assert cast(dict[str, Any], response.json())["degraded"] is True
+        register_guide(client)
+        traces = fetch_traces(client)
+
+    tutor_row = traces[0]
+    assert tutor_row["agent"] == "tutor"
+    assert tutor_row["outcome"] == "degraded"
+    assert tutor_row["provider"] == "scripted"
+    assert "模拟超时" in tutor_row["degraded_reason"]
+    assert tutor_row["output_summary"] == ""
+
+
+def test_tutor_empty_reply_records_a_degraded_trace(db_path: Path) -> None:
+    """Tutor 只回空白（非流式）：与调用失败同属「没有可用产出」，记 degraded。"""
+    provider = ScriptedProvider([GOOD_OUTPUT, "   \n  "])
+
+    with TestClient(create_app(provider=provider)) as client:
+        response = client.post("/api/tutor", headers=LEARNER_HEADERS, json={"message": "我卡住了"})
+        assert response.status_code == 200, response.text
+        register_guide(client)
+        traces = fetch_traces(client)
+
+    tutor_row = traces[0]
+    assert tutor_row["outcome"] == "degraded"
+    assert tutor_row["degraded_reason"] == "答疑回复为空"
+    assert tutor_row["output_summary"] == ""
+
+
+def test_tutor_stream_provider_failure_records_a_degraded_trace(db_path: Path) -> None:
+    """Tutor 流式调用失败（D1 埋点保持）：一片都没发出去，轨迹记 degraded。"""
+    provider = ScriptedProvider([GOOD_OUTPUT, LLMTimeoutError("模拟超时")])
+
+    with TestClient(create_app(provider=provider)) as client:
+        response = client.post(
+            "/api/tutor/stream", headers=LEARNER_HEADERS, json={"message": "帮帮我"}
+        )
+        done = done_payload(response)
+        assert done["degraded"] is True
+        register_guide(client)
+        traces = fetch_traces(client)
+
+    tutor_row = traces[0]
+    assert tutor_row["outcome"] == "degraded"
+    assert tutor_row["input_kind"] == "tutor_stream"
+    assert "模拟超时" in tutor_row["degraded_reason"]
+    assert tutor_row["output_summary"] == ""

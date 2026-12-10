@@ -7,8 +7,8 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.agent_traces import AgentTrace
-from app.coordinator import LearningProgress, TutorExchange
 from app.config import load_config
+from app.coordinator import LearningProgress, TutorExchange
 from app.guide_messages import MAX_MESSAGE_CHARS, GuideMessage
 from app.models import AnswerRecord, Difficulty, Question
 from app.task_advice import TaskDraft
@@ -332,6 +332,7 @@ class AgentTraceOut(BaseModel):
             input_kind=trace.context.input_kind,
             output_summary=trace.output_summary,
         )
+
 
 # —— 学习任务与留言（#7）——
 

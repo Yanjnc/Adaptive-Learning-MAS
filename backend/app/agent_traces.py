@@ -1,13 +1,15 @@
 """Agent 轨迹埋点（issue #13，trace schema v0）：provider 调用边界的结构化轨迹。
 
-只做主路径埋点（D1）：出题与 Tutor 每次 provider 调用的返回/抛错处各记一行，
-落 ``agent_traces`` 表，经 ``GET /guide/trace`` 只读下发（导师评审用）。字段
-契约（13 字段、三约束）见 issue #13，此处只复述与实现强相关的两条：
+主路径与两条降级路径都埋点：出题/Tutor 每次 provider 调用各记一行；重试耗尽
+改用例题变形（provider=fallback）、Tutor 泄题护栏命中（换成兜底提示）也各记
+一行 degraded——时间线上「失败」与「最后用了兜底」都看得见。落 ``agent_traces``
+表，经 ``GET /guide/trace`` 只读下发（导师评审用）。字段契约（13 字段、三约束）
+见 issue #13，此处只复述与实现强相关的两条：
 
 - outcome 语义与 README 的降级契约同源——ok = provider 产出可用结果；
   failed = 产出被校验门拒绝（该次尝试失败，会重试）；degraded = provider
-  不可用（缺 key、故障、空回复），系统走兜底，与响应里的 ``degraded: true``
-  对应。泄题护栏触发（TutorLeak）属 Tutor 兜底路径，其埋点在 D2 补。
+  不可用（缺 key、故障、空回复）或走了兜底（例题变形、泄题护栏），与响应里
+  的 ``degraded: true`` 对应。
 - output_summary 与 degraded_reason 由后端生成并截断成摘要，前端不参与、
   不补全；``outcome=degraded`` 时 ``degraded_reason`` 必填（契约约束）。
 
@@ -84,9 +86,10 @@ def record_trace(trace: AgentTrace) -> None:
     """
     global write_failures
     try:
-        with closing(
-            sqlite3.connect(database_path(), timeout=WRITE_TIMEOUT_SECONDS)
-        ) as connection, connection:
+        with (
+            closing(sqlite3.connect(database_path(), timeout=WRITE_TIMEOUT_SECONDS)) as connection,
+            connection,
+        ):
             connection.execute(
                 """
                 INSERT INTO agent_traces (

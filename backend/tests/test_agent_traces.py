@@ -33,7 +33,7 @@ def context(**overrides: str) -> TraceContext:
         "input_kind": "question_generation",
     }
     values.update(overrides)
-    return TraceContext(**values)  # type: ignore[arg-type]
+    return TraceContext(**values)
 
 
 @pytest.fixture(autouse=True)
@@ -95,8 +95,9 @@ def test_summary_and_reason_are_clipped_to_contract_limits(db_path: Path) -> Non
     (trace,) = traces_for(limit=1)
     assert len(trace.output_summary) == SUMMARY_MAX_CHARS
     assert trace.output_summary.endswith("…")
+    assert trace.degraded_reason is not None
     assert len(trace.degraded_reason) == REASON_MAX_CHARS
-    assert trace.degraded_reason is not None and trace.degraded_reason.endswith("…")
+    assert trace.degraded_reason.endswith("…")
 
     exact = "答" * SUMMARY_MAX_CHARS
     record_trace(
@@ -124,9 +125,7 @@ def test_write_failure_is_swallowed_and_only_counted(
     """
     blocker = tmp_path / "not-a-directory"
     blocker.write_text("占位：让下面的子路径必然打不开", encoding="utf-8")
-    monkeypatch.setattr(
-        "app.agent_traces.database_path", lambda: blocker / "learning.sqlite3"
-    )
+    monkeypatch.setattr("app.agent_traces.database_path", lambda: blocker / "learning.sqlite3")
 
     before = agent_traces.write_failures
     write()  # 不得抛出：埋点永远不阻断答题
