@@ -54,6 +54,46 @@ export async function fetchProgress(learnerId: string): Promise<Progress> {
   return (await response.json()) as Progress
 }
 
+/** 按题取回的解题步骤：答错后学习者主动「看步骤」才请求；未作答前后端回 404。 */
+export interface Solution {
+  solution: string
+}
+
+/** 取步骤被拒（非 2xx）：404 表示题不存在、旧题没有步骤，或这名学习者还没作答过。 */
+export class SolutionError extends Error {
+  readonly status: number
+  /**
+   * 后端响应体里的 `detail`：404 的两种语义（先作答 / 题不存在或旧题无步骤）
+   * 由后端说清，界面优先照它显示；取不到时才用通用文案。
+   */
+  readonly detail: string | null
+
+  constructor(status: number, detail: string | null) {
+    super(`加载解题步骤失败（${status}）`)
+    this.status = status
+    this.detail = detail
+  }
+}
+
+export async function fetchSolution(learnerId: string, questionId: string): Promise<string> {
+  const response = await fetch(`/api/questions/${encodeURIComponent(questionId)}/solution`, {
+    headers: { 'X-Learner-Id': learnerId },
+  })
+  if (!response.ok) throw new SolutionError(response.status, await readErrorDetail(response))
+  const payload = (await response.json()) as Solution
+  return payload.solution
+}
+
+/** 从错误响应体里取 `detail`；不是 JSON 或没有字符串 `detail` 时返回 null。 */
+async function readErrorDetail(response: Response): Promise<string | null> {
+  try {
+    const payload = (await response.json()) as { detail?: unknown }
+    return typeof payload.detail === 'string' && payload.detail !== '' ? payload.detail : null
+  } catch {
+    return null
+  }
+}
+
 export function masteryPercent(mastery: number): number {
   return Math.round(mastery * 100)
 }

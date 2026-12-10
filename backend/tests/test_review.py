@@ -62,6 +62,7 @@ def seed(
             slot=slot,
             stem="1 + 1 = ?",
             answer=2,
+            solution="1 + 1 = 2",
             source=source,
         )
     )

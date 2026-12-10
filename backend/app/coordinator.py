@@ -49,6 +49,18 @@ class TutorExchange:
     degraded: bool
 
 
+@dataclass(frozen=True)
+class SubmissionResult:
+    """一次判分的结果：对错，以及答对时随判分一起公布的解题步骤。
+
+    答错时 ``solution`` 为 None——反馈块不推送答案，学习者要自己点「看步骤」
+    才按题取回（spec 实现决策 19）。步骤与引导分属两处，互不覆盖。
+    """
+
+    correct: bool
+    solution: str | None
+
+
 class QuestionMoved(Exception):
     """提交指向的题已经不是当前题：上一次作答已把出题位推走（连点、双标签页、旧页面）。
 
@@ -59,6 +71,14 @@ class QuestionMoved(Exception):
 
 class UnknownQuestion(Exception):
     """答疑指向的题目不存在：ID 拼错，或库被换过（换了库，旧题快照也就没了）。"""
+
+
+class SolutionLocked(Exception):
+    """学习者还没作答这道题就请求解题步骤：先自己算，答错再看步骤。
+
+    这不是「题不存在」，但同样回 404：不让未作答者凭一个猜到的/别处看到的
+    题目 ID 绕过「先自己算」直接拿答案。
+    """
 
 
 @dataclass(frozen=True)
@@ -153,6 +173,7 @@ class Coordinator:
             answer=generated.answer,
             difficulty=generated.difficulty,
             degraded=generated.source == "fallback",
+            solution=generated.solution,
         )
 
     def _servable_generated(
@@ -252,16 +273,20 @@ class Coordinator:
                 slot=slot,
                 stem=draft.stem,
                 answer=draft.answer,
+                solution=draft.solution,
                 source=source,
             )
         )
 
-    def submit_answer(self, learner_id: str, question_id: str, answer: str) -> bool:
-        """练习：程序判定对错，答题记录（含难度档）落库；只反馈对错，不公布答案。
+    def submit_answer(self, learner_id: str, question_id: str, answer: str) -> SubmissionResult:
+        """练习：程序判定对错，答题记录（含难度档）落库；答对时一并给出解题步骤。
 
         判分钉在 ``question_id`` 指向的那道题上：它必须就是当前题，否则抛
         ``QuestionMoved`` 且不落记录。重复提交（连点、回车、双标签页、停在旧
         页面作答）因此只会成功一次，也不会把作答记到学习者没见过的题上。
+
+        答对即公布完整步骤（随本次响应返回）；答错只回对错，步骤留到学习者
+        主动「看步骤」时再由 ``reveal_solution`` 取回——不推送、也不扣着不放。
 
         掌握度与难度档不在这里改：下一次诊断会从答题记录重算，达标即换点。
         """
@@ -270,7 +295,26 @@ class Coordinator:
             raise QuestionMoved(f"提交的题 {question_id} 已不是当前题 {question.id}")
         correct = question.is_correct(answer)
         save_answer(learner_id, question, answer, correct)
-        return correct
+        solution = question.solution if correct and question.solution else None
+        return SubmissionResult(correct=correct, solution=solution)
+
+    def reveal_solution(self, learner_id: str, question_id: str) -> str:
+        """按题取回解题步骤：仅限这名学习者已经作答过的题。
+
+        凭 ``question_id`` 回查已生成题（决策 17），找不到即 ``UnknownQuestion``。
+        再核对答题记录里确有这道题——否则学习者可以对着还没做的题直接要答案，
+        把「先自己算一算」的引导绕过去。步骤为空（升级前的旧缓存题）同样视为
+        没有可公布步骤，回 ``UnknownQuestion``，不让界面展示一块空白。
+        """
+        stored = get_generated_by_id(question_id)
+        if stored is None or not stored.solution:
+            raise UnknownQuestion(question_id)
+        answered = any(
+            record.question_id == question_id for record in records_for_learner(learner_id)
+        )
+        if not answered:
+            raise SolutionLocked(question_id)
+        return stored.solution
 
     def ask_tutor(
         self, learner_id: str, message: str | None, question_id: str | None = None
@@ -490,6 +534,7 @@ class Coordinator:
             answer=stored.answer,
             difficulty=stored.difficulty,
             degraded=stored.source == "fallback",
+            solution=stored.solution,
         )
 
     def progress(self, learner_id: str) -> LearningProgress:

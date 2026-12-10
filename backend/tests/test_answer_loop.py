@@ -40,7 +40,10 @@ def test_learner_sees_the_generated_practice_question(
 
 def test_correct_answer_gets_correct_feedback(learner: Learner) -> None:
     """学习者提交正确作答后立即得到“答对”反馈。"""
-    assert learner.answer_correctly(LEARNER_A_HEADERS) == {"correct": True}
+    assert learner.answer_correctly(LEARNER_A_HEADERS) == {
+        "correct": True,
+        "solution": "4 + 3 = 7",
+    }
 
 
 def test_wrong_answer_gets_incorrect_feedback(learner: Learner) -> None:
@@ -122,7 +125,7 @@ def test_duplicate_submission_of_the_same_question_is_rejected(
         json={"question_id": question["id"], "answer": answer},
     )
 
-    assert first == {"correct": True}
+    assert first == {"correct": True, "solution": "4 + 3 = 7"}
     assert second.status_code == 409
     assert len(learner.records(LEARNER_A_HEADERS)) == 1
 

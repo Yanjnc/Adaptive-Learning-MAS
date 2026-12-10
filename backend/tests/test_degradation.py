@@ -23,8 +23,10 @@ from app.providers.fake import ScriptedProvider
 from app.question_generation import QuestionGenerationError
 
 HEADERS = {"X-Learner-Id": "learner-a"}
-VALID = json.dumps({"stem": "2 + 5 = ?", "answer": 7}, ensure_ascii=False)
-WRONG_ANSWER = json.dumps({"stem": "2 + 5 = ?", "answer": 8}, ensure_ascii=False)
+VALID = json.dumps({"stem": "2 + 5 = ?", "answer": 7, "solution": "2 + 5 = 7"}, ensure_ascii=False)
+WRONG_ANSWER = json.dumps(
+    {"stem": "2 + 5 = ?", "answer": 8, "solution": "2 + 5 = 8"}, ensure_ascii=False
+)
 EXAMPLE = "2 + 3 = ?"
 
 
@@ -52,7 +54,8 @@ def test_timeout_exhausts_retries_then_degrades_to_a_valid_question(db_path: Pat
             json={"question_id": question["id"], "answer": str(answer)},
         )
 
-    assert feedback.json() == {"correct": True}
+    assert feedback.json()["correct"] is True
+    assert feedback.json()["solution"]  # 降级题也带步骤，答对即公布
     assert len(provider.calls) == 3
     stored = get_generated("add-within-10", Difficulty.MEDIUM, 0)
     assert stored is not None
@@ -75,7 +78,8 @@ def test_bad_output_exhausts_retries_then_degrades(db_path: Path, bad_output: st
             json={"question_id": question["id"], "answer": str(solve_stem(question["stem"]))},
         )
 
-    assert feedback.json() == {"correct": True}
+    assert feedback.json()["correct"] is True
+    assert feedback.json()["solution"]  # 降级题也带步骤，答对即公布
     assert len(provider.calls) == 3
 
 

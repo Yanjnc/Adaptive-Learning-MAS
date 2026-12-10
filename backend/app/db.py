@@ -57,11 +57,13 @@ def ensure_schema() -> None:
                 slot INTEGER NOT NULL,
                 stem TEXT NOT NULL,
                 answer INTEGER NOT NULL,
+                solution TEXT NOT NULL DEFAULT '',
                 source TEXT NOT NULL,
                 UNIQUE (knowledge_point_id, difficulty, slot)
             )
             """
         )
+        _add_solution_column_to_old_table(connection)
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS tutor_messages (
@@ -248,12 +250,15 @@ def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:
 
     ALTER TABLE 的 DEFAULT 只收字面量，不能绑参数，所以这里把枚举值插进 DDL。
     """
-    columns = {row["name"] for row in connection.execute("PRAGMA table_info(answer_records)")}
-    if "difficulty" not in columns:
-        connection.execute(
+    _add_column_if_missing(
+        connection,
+        table="answer_records",
+        column="difficulty",
+        ddl=(
             "ALTER TABLE answer_records ADD COLUMN difficulty TEXT NOT NULL "
             f"DEFAULT '{Difficulty.MEDIUM.value}'"
-        )
+        ),
+    )
 
 
 def _add_review_columns_to_generated_questions(connection: sqlite3.Connection) -> None:
@@ -270,3 +275,35 @@ def _add_review_columns_to_generated_questions(connection: sqlite3.Connection) -
         )
     if "reviewed_at" not in columns:
         connection.execute("ALTER TABLE generated_questions ADD COLUMN reviewed_at TEXT")
+
+
+def _add_solution_column_to_old_table(connection: sqlite3.Connection) -> None:
+    """#12 之前的库没有解题步骤列：补一列，旧缓存题保持可读。
+
+    SQLite 的 ``ALTER TABLE ADD COLUMN`` 若声明 NOT NULL 就必须给字面量默认值，
+    所以用 ``DEFAULT ''``。它表示「这道旧缓存题没有存步骤」——只有当年那些
+    没有解题字段时生成的题会是空串，新落库的题一律写入非空步骤；读取侧把
+    空串当作「没有可公布的步骤」，不假装有一份空讲解。这个默认只服务升级，
+    不参与新题的业务语义。
+    """
+    _add_column_if_missing(
+        connection,
+        table="generated_questions",
+        column="solution",
+        ddl="ALTER TABLE generated_questions ADD COLUMN solution TEXT NOT NULL DEFAULT ''",
+    )
+
+
+def _add_column_if_missing(
+    connection: sqlite3.Connection, *, table: str, column: str, ddl: str
+) -> None:
+    """老库升级：表里没有这一列才执行 ``ALTER TABLE``。
+
+    三处升级（答题记录的难度列、变式题的解题步骤列、变式题的审核状态列）中前两处
+    走这一份判断，列名与具体 DDL 由调用方给——DDL 必须自带默认值，因为 SQLite 的
+    ADD COLUMN 在声明 NOT NULL 时要求字面量默认值。审核状态列因要补两列，仍各自
+    用 ``PRAGMA table_info`` 判断，语义等价。
+    """
+    columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+    if column not in columns:
+        connection.execute(ddl)

@@ -16,13 +16,15 @@ from app.agent_traces import TraceContext, record_outcome
 from app.graph import KnowledgePointNode
 from app.models import Difficulty
 from app.providers import LLMOutputError, LLMProvider, LLMProviderError, LLMRequest
-from app.question_validation import QuestionInvalid, validate_question
+from app.question_validation import QuestionInvalid, validate_question, validate_solution
 
 SYSTEM_PROMPT = (
     "你是人教版小学数学出题老师。请沿用给定例题的题型结构，按指定难度档生成一道变式题。"
     "术语与表述按人教版教材的口径（如「20以内进位加法」「十几减几」），"
-    '只输出一个 JSON 对象，格式为 {"stem": "题面", "answer": 整数答案}，'
-    "不要输出解释、单位或 Markdown。"
+    '只输出一个 JSON 对象，格式为 {"stem": "题面", "answer": 整数答案, '
+    '"solution": "分步解题过程"}。'
+    "solution 用中文分步写出计算过程，每一步写成等式（如「3 + 4 = 7」），"
+    "最后一步给出答案；不要输出单位或 Markdown。"
 )
 
 
@@ -41,10 +43,15 @@ class QuestionGenerationError(Exception):
 
 @dataclass(frozen=True)
 class QuestionDraft:
-    """一道刚生成、已通过校验但尚未落库的变式题。"""
+    """一道刚生成、已通过校验但尚未落库的变式题。
+
+    ``solution`` 是分步解题过程：答对时随判分一起公布，答错时按需取回。
+    它和题面、答案走同一道校验门，不合格的草稿不会走到学习者面前。
+    """
 
     stem: str
     answer: int
+    solution: str
 
 
 class QuestionGenerator:
@@ -81,6 +88,7 @@ class QuestionGenerator:
                 raw = self._provider.complete(request)
                 draft = _parse_draft(raw)
                 validate_question(draft.stem, draft.answer, band)
+                validate_solution(draft.stem, draft.answer, draft.solution)
             except LLMOutputError as exc:
                 # 两种事实共用这个异常类型：拿到文本但被解析拒绝 → failed（会重试）；
                 # provider 压根没给出文本（空回复）→ degraded，与 Tutor 同一口径。
@@ -164,16 +172,19 @@ def build_request(point: KnowledgePointNode, difficulty: Difficulty) -> LLMReque
 
 
 def _parse_draft(raw: str) -> QuestionDraft:
-    """把模型输出解析成题面与整数答案；容忍 Markdown 代码围栏，其余严格拒绝。"""
+    """把模型输出解析成题面、整数答案与解题步骤；容忍 Markdown 围栏，其余严格拒绝。"""
     data = _load_json_object(raw)
     stem = data.get("stem")
     answer = data.get("answer")
+    solution = data.get("solution")
 
     if not isinstance(stem, str) or not stem.strip():
         raise LLMOutputError(f"出题结果缺少非空题面: {raw!r}")
     if not isinstance(answer, int) or isinstance(answer, bool):
         raise LLMOutputError(f"出题结果的答案必须是整数: {raw!r}")
-    return QuestionDraft(stem=stem.strip(), answer=answer)
+    if not isinstance(solution, str) or not solution.strip():
+        raise LLMOutputError(f"出题结果缺少非空解题步骤: {raw!r}")
+    return QuestionDraft(stem=stem.strip(), answer=answer, solution=solution.strip())
 
 
 def _load_json_object(raw: str) -> dict[str, object]:
