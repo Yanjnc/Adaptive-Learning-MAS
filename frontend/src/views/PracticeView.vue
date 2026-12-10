@@ -3,8 +3,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
   MASTERY_THRESHOLD,
+  SolutionError,
   TutorStreamError,
   fetchProgress,
+  fetchSolution,
   masteryPercent,
   streamTutorReply,
   type Difficulty,
@@ -30,6 +32,8 @@ interface Example {
 
 interface Feedback {
   correct: boolean
+  /** 答对时随判分一起下发的完整解题步骤；答错时后端省略该字段，未点「看步骤」前不泄露。 */
+  solution?: string | null
 }
 
 type TutorRole = 'learner' | 'tutor'
@@ -43,6 +47,7 @@ interface TutorMessage {
 
 /** 刚提交那一题的快照，供反馈详情块使用；不含答案与解题步骤（spec 实现决策 14）。 */
 interface LastAnswered {
+  id: string
   stem: string
   answer: string
   pointName: string
@@ -87,6 +92,10 @@ let lastPointId = ''
 const progress = ref<Progress | null>(null)
 const answer = ref('')
 const lastAnswered = ref<LastAnswered | null>(null)
+/** 当前展示的解题步骤：答对时随判分直接填入；答错时为空，点「看步骤」才取回。 */
+const revealedSolution = ref('')
+const solutionBusy = ref(false)
+const solutionError = ref('')
 const error = ref('')
 const progressError = ref('')
 const tutorMessages = ref<TutorMessage[]>([])
@@ -286,12 +295,16 @@ async function submitAnswer(): Promise<void> {
     const feedback = (await response.json()) as Feedback
     // 反馈详情记的是刚提交这道题的快照；提交即取下一题，故下一题下发前先存。
     lastAnswered.value = {
+      id: answered.id,
       stem: answered.stem,
       answer: submitted,
       pointName: answered.knowledge_point.name,
       difficulty: difficultyLabels[answered.difficulty],
       correct: feedback.correct,
     }
+    // 答对即公布：判分响应已带步骤，直接展开；答错时清空，只留「看步骤」入口。
+    solutionError.value = ''
+    revealedSolution.value = feedback.correct ? (feedback.solution ?? '') : ''
     answer.value = ''
     exampleOpen.value = false
     // 掌握度与难度档刚被更新：取下一道题，进度视图跟着刷新。
@@ -305,6 +318,25 @@ async function submitAnswer(): Promise<void> {
     error.value = caught instanceof Error ? caught.message : '提交失败'
   } finally {
     submitting.value = false
+  }
+}
+
+async function revealSolution(questionId: string): Promise<void> {
+  // 只有学习者主动点「看步骤」才按题取回；未点击前反馈区不显示任何答案。
+  if (solutionBusy.value) return
+  solutionBusy.value = true
+  solutionError.value = ''
+  try {
+    revealedSolution.value = await fetchSolution(learnerId, questionId)
+  } catch (caught) {
+    // 404 说明这道题没被这名学习者作答过（或已换了库），说清而不是当网络故障。
+    if (caught instanceof SolutionError && caught.status === 404) {
+      solutionError.value = '先自己算一算，再来看这道题的步骤吧。'
+    } else {
+      solutionError.value = caught instanceof Error ? caught.message : '加载解题步骤失败'
+    }
+  } finally {
+    solutionBusy.value = false
   }
 }
 
@@ -486,8 +518,25 @@ async function scrollTutorToBottom(): Promise<void> {
                 <p>我的作答：{{ lastAnswered.answer }}</p>
               </div>
             </details>
+            <button
+              v-if="!lastAnswered.correct && revealedSolution === ''"
+              class="link-btn reveal-btn"
+              type="button"
+              :disabled="solutionBusy"
+              @click="revealSolution(lastAnswered.id)"
+            >
+              {{ solutionBusy ? '正在取解题步骤…' : '看解题步骤' }}
+            </button>
           </div>
         </div>
+
+        <!-- 解题步骤独立成块、放在反馈之后：答对时直接展开，答错时点击后才出现；
+             与右栏 Tutor 引导分属两处，步骤不会把引导冲掉（spec 实现决策 19）。 -->
+        <div v-if="lastAnswered && revealedSolution !== ''" class="solution-block">
+          <p class="solution-title">🧮 解题步骤</p>
+          <p class="solution-body kid">{{ revealedSolution }}</p>
+        </div>
+        <p v-if="solutionError" class="error">{{ solutionError }}</p>
 
         <details class="blk summary-blk">
           <summary>📊 看板摘要</summary>
@@ -596,6 +645,20 @@ async function scrollTutorToBottom(): Promise<void> {
 .fb-note { font-size: var(--meta); font-weight: 400; }
 .fb-detail { margin: 0.625rem 0 0; }
 .fb-detail > summary { font-size: var(--meta2); }
+/* 答错时的「看步骤」入口：动作而非提交，沿用 link-btn 的 ≥44px 触控高度。 */
+.reveal-btn { margin-top: 0.5rem; font-size: var(--meta2); }
+
+/* 解题步骤块：答对直接展开、答错点击后显示；左缘用主操作色区分于引导气泡。 */
+.solution-block {
+  margin: 0.75rem 0;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--blue);
+  border-radius: var(--r-lg);
+  background: #fff;
+}
+.solution-title { margin: 0 0 0.375rem; font-size: var(--meta2); font-weight: 600; }
+.solution-body { margin: 0; color: var(--text2); white-space: pre-wrap; line-height: 1.7; }
 
 .summary-bar { max-width: 21.25rem; display: block; margin: 0.5rem 0 0.75rem; }
 

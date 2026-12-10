@@ -40,6 +40,30 @@ export async function fetchProgress(learnerId: string): Promise<Progress> {
   return (await response.json()) as Progress
 }
 
+/** 按题取回的解题步骤：答错后学习者主动「看步骤」才请求；未作答前后端回 404。 */
+export interface Solution {
+  solution: string
+}
+
+/** 取步骤被拒（非 2xx）：404 表示题不存在或这名学习者还没作答过这道题。 */
+export class SolutionError extends Error {
+  readonly status: number
+
+  constructor(status: number) {
+    super(`加载解题步骤失败（${status}）`)
+    this.status = status
+  }
+}
+
+export async function fetchSolution(learnerId: string, questionId: string): Promise<string> {
+  const response = await fetch(`/api/questions/${encodeURIComponent(questionId)}/solution`, {
+    headers: { 'X-Learner-Id': learnerId },
+  })
+  if (!response.ok) throw new SolutionError(response.status)
+  const payload = (await response.json()) as Solution
+  return payload.solution
+}
+
 export function masteryPercent(mastery: number): number {
   return Math.round(mastery * 100)
 }
