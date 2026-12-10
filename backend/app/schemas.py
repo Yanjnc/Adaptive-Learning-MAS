@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 from app.coordinator import LearningProgress, TutorExchange
 from app.models import AnswerRecord, Difficulty, Question
+from app.tasks import TaskProgress
 from app.tutor_messages import TutorMessage
 
 
@@ -60,6 +63,7 @@ class ProgressOut(BaseModel):
     total_points: int
     completed: bool
     mastery: list[MasteryOut]
+    task: TaskOut | None
 
     @classmethod
     def from_progress(cls, progress: LearningProgress) -> ProgressOut:
@@ -81,6 +85,7 @@ class ProgressOut(BaseModel):
                 )
                 for entry in progress.mastery
             ],
+            task=None if progress.task is None else TaskOut.from_progress(progress.task),
         )
 
 
@@ -245,3 +250,60 @@ class BoundLearnerOut(BaseModel):
     current_knowledge_point: KnowledgePointOut
     mastered_points: int
     total_points: int
+
+
+# —— 学习任务与留言（#7）——
+
+MAX_TASK_TARGET_COUNT = 100
+"""一条学习任务的题量上限：拦住手滑多按一位数，正常布置远用不到。"""
+
+
+class TaskOut(BaseModel):
+    """一条学习任务连同进度：学习者任务页与指导者任务页看的是同一条。
+
+    ``answered_count`` 不是存下来的计数，而是布置之后学习者在任务知识点上
+    的作答数，每次都从答题记录数出来；``completed`` 就是作答数达到了题量。
+    """
+
+    id: int
+    learner_id: str
+    knowledge_point: KnowledgePointOut
+    target_count: int
+    answered_count: int
+    completed: bool
+    due_at: str | None
+    guide_name: str
+    created_at: str
+    cancelled_at: str | None
+
+    @classmethod
+    def from_progress(cls, progress: TaskProgress) -> TaskOut:
+        task = progress.task
+        return cls(
+            id=task.id,
+            learner_id=task.learner_id,
+            knowledge_point=KnowledgePointOut(
+                id=task.knowledge_point.id,
+                name=task.knowledge_point.name,
+            ),
+            target_count=task.target_count,
+            answered_count=progress.answered_count,
+            completed=progress.completed,
+            due_at=task.due_at,
+            guide_name=task.guide_name,
+            created_at=task.created_at,
+            cancelled_at=task.cancelled_at,
+        )
+
+
+class TaskIn(BaseModel):
+    """指导者布置的学习任务：给谁、练哪个知识点、多少题、何时截止（可不填）。
+
+    ``due_at`` 带时区；不带时区的按 UTC 算，免得同一个钟点因浏览器时区不同
+    而排出不同的先后。
+    """
+
+    learner_id: str = Field(min_length=1, max_length=64)
+    knowledge_point_id: str = Field(min_length=1)
+    target_count: int = Field(ge=1, le=MAX_TASK_TARGET_COUNT)
+    due_at: datetime | None = None

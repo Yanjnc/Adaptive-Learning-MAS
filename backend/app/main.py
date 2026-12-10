@@ -19,6 +19,7 @@ from app.providers import LLMProvider, LLMProviderError, LLMRequest
 from app.providers.deepseek import DeepSeekProvider
 from app.providers.retry import RetryingProvider
 from app.question_generation import QuestionGenerationError
+from app.task_api import build_guide_task_router, build_learner_task_router
 
 
 class _MissingKeyProvider(LLMProvider):
@@ -46,6 +47,8 @@ def create_app(provider: LLMProvider | None = None) -> FastAPI:
     application.include_router(build_router(coordinator))
     application.include_router(build_learner_account_router())
     application.include_router(build_guide_router(coordinator))
+    application.include_router(build_learner_task_router())
+    application.include_router(build_guide_task_router(coordinator))
 
     @application.exception_handler(QuestionGenerationError)
     def _generation_failed(_request: Request, exc: QuestionGenerationError) -> JSONResponse:

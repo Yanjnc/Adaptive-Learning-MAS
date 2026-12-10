@@ -32,6 +32,7 @@ from app.providers import LLMProvider
 from app.question_fallback import fallback_draft
 from app.question_generation import QuestionGenerationError, QuestionGenerator
 from app.records import records_for_learner, save_answer
+from app.tasks import TaskProgress, active_task
 from app.tutor import Tutor, TutorError, TutorLeak, fallback_hint
 from app.tutor_messages import TutorMessage, messages_for, save_message
 
@@ -66,13 +67,18 @@ class PointMastery:
 
 @dataclass(frozen=True)
 class LearningProgress:
-    """学习循环的当前状态：在练哪个知识点、已掌握多少、各知识点掌握度。"""
+    """学习循环的当前状态：在练哪个知识点、已掌握多少、各知识点掌握度。
+
+    ``task`` 是此刻排进学习循环的那条学习任务（没有任务就是系统规划在选点）：
+    练习页页首据此显示任务行，而不是另发一次请求。
+    """
 
     knowledge_point: KnowledgePoint
     mastered_points: int
     total_points: int
     completed: bool
     mastery: list[PointMastery]
+    task: TaskProgress | None
 
 
 @dataclass(frozen=True)
@@ -95,6 +101,11 @@ class Coordinator:
     def current_point(self, learner_id: str) -> KnowledgePointNode:
         """诊断→规划：学习者现在该练的知识点。"""
         return self._locate(learner_id).point
+
+    def knowledge_point(self, point_id: str) -> KnowledgePoint | None:
+        """按 ID 找图谱里的知识点；没有这个点返回 None（布置学习任务时校验用）。"""
+        found = self._points.get(point_id)
+        return None if found is None else KnowledgePoint(id=found.id, name=found.name)
 
     def current_question(self, learner_id: str) -> Question:
         """诊断→规划→练习（出题）：当前知识点在它当前难度档上的下一道变式题。
@@ -353,6 +364,7 @@ class Coordinator:
                 )
                 for known in self._graph.knowledge_points
             ],
+            task=active_task(learner_id),
         )
 
     def _locate(self, learner_id: str) -> _Location:
@@ -360,6 +372,14 @@ class Coordinator:
         records = records_for_learner(learner_id)
         config = load_config()
         profile = analyse(records, (point.id for point in self._graph.knowledge_points), config)
+
+        # 任务优先于系统规划（spec 实现决策 8）：有未完成的任务就先练它的知识点，
+        # 题量做完才轮到路径规划选点。任务指向图谱里已不存在的点时当作没有任务。
+        assigned = active_task(learner_id)
+        tasked = None if assigned is None else self._points.get(assigned.task.knowledge_point.id)
+        if tasked is not None:
+            return _Location(point=tasked, profile=profile, completed=False)
+
         planned = select_knowledge_point(self._graph, profile.mastery, config.mastery_threshold)
         if planned is not None:
             return _Location(point=planned, profile=profile, completed=False)
