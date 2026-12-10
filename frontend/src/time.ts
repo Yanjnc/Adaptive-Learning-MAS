@@ -17,6 +17,18 @@ export function formatMoment(iso: string): string {
   return `${date.getMonth() + 1}月${date.getDate()}日 ${two(date.getHours())}:${two(date.getMinutes())}`
 }
 
+/**
+ * 轨迹与逐条作答用的时间：`12月10日 12:47:58`（本地时区，含秒）。
+ *
+ * 时间线上同一分钟里常有出题与答疑两行，只到分钟就分不出先后，也就看不出
+ * 「答错 → Tutor 兜底」这几百毫秒里发生了什么。学习者端仍用 formatMoment。
+ */
+export function formatStamp(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`
+}
+
 /** 同上，只要日期：`12月31日`。 */
 export function formatDay(iso: string): string {
   const date = new Date(iso)
