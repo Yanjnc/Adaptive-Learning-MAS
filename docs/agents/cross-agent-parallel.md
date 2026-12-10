@@ -7,7 +7,7 @@ Several agent **software** (WorkBuddy, Claude Code, Codex, Cursor, …) work thi
 Break these and the scheme stops working:
 
 1. One ticket → one worktree → one branch. No two tools in one worktree; no branch switching under an active checkout.
-2. Only the **integrator** writes `main`. Implementers commit only to `agent/<id>-<slug>`.
+2. Only the **integrator** writes `main`. Implementers commit only to their own `feature/<id>-<slug>` branch (`AGENTS.md` is the single source for naming; the grandfather clause there covers branches claimed before a naming change).
 3. Only the **integrator** closes issues, and only after the merge. An implementer reports readiness; it does not close.
 4. A claim is an **assignee**, not a comment. The comment is the audit trail and the stale-clock.
 5. Progress is checkpointed as `wip(#N): …` commits. Uncommitted work is not a recovery point.
@@ -44,7 +44,7 @@ Run `/grill-with-docs` → `/to-spec` → `/to-tickets` in a single context wind
    CLAIM <tool-name> <ISO-8601 timestamp> worktree <absolute path> branch <branch>
    ```
 
-4. Create the worktree: `git worktree add -b agent/12-<slug> D:/projects/adaptive-math-tutor-wt/12 main`.
+4. Create the worktree: `git worktree add -b feature/12-<slug> D:/projects/adaptive-math-tutor-wt/12 main`.
 5. **Stale claim**: if an issue is assigned but has had no commit and no comment for 2 hours, the claim is abandoned. Post `STALE-TAKEOVER <timestamp>`, reassign to yourself, and proceed. This is what stops a quota death from parking a ticket forever.
 
 ## Phase 2 — implement, with checkpoint commits
@@ -53,7 +53,7 @@ Preflight before any edit — abort on mismatch:
 
 ```bash
 git -C D:/projects/adaptive-math-tutor-wt/12 rev-parse --show-toplevel   # must be the worktree
-git -C D:/projects/adaptive-math-tutor-wt/12 rev-parse --abbrev-ref HEAD  # must be agent/12-<slug>
+git -C D:/projects/adaptive-math-tutor-wt/12 rev-parse --abbrev-ref HEAD  # must be feature/12-<slug>
 ```
 
 Then run `/implement #12`. It fetches the ticket and spec, drives `/tdd`, runs checks and commits. Two deliberate deviations from its default:
@@ -107,7 +107,7 @@ git -C <worktree> diff --check
 ```text
 @skill:implement #12
 
-Worktree: D:/projects/adaptive-math-tutor-wt/12 (branch agent/12-<slug>).
+Worktree: D:/projects/adaptive-math-tutor-wt/12 (branch feature/12-<slug>).
 Before starting: fetch issue #12 fresh; require ready-for-agent and assignee == null;
 verify every blocker in "## Blocked by" is closed via the API; set the assignee to
 this tool, then comment "CLAIM <tool> <ISO timestamp> ...".
