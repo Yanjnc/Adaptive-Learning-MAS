@@ -1,7 +1,7 @@
 """学习任务端点：学习者在任务页只读查看，指导者布置（#7）。
 
 学习者看到的是所有指导者布置给 TA 的任务，没有写入路径；布置在指导者的
-``/guide`` 区，要过指导者会话闸门。
+``/guide`` 区，要过指导者会话闸门，而且只能布置给绑定过的学习者。
 """
 
 from __future__ import annotations
@@ -10,11 +10,21 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from app.accounts import GuideAccount, is_bound
 from app.coordinator import Coordinator
-from app.guide_api import GUIDE, GuideAccount
+from app.guide_api import GUIDE
 from app.identity import learner_id_for
 from app.schemas import TaskIn, TaskOut
-from app.tasks import create_task, tasks_for_learner
+from app.tasks import (
+    DuplicateOpenTask,
+    TaskAlreadyCompleted,
+    TaskProgress,
+    UnknownTask,
+    cancel_task,
+    create_task,
+    tasks_by_guide,
+    tasks_for_learner,
+)
 
 
 def _due_at_in_utc(due_at: datetime | None) -> str | None:
@@ -23,7 +33,15 @@ def _due_at_in_utc(due_at: datetime | None) -> str | None:
         return None
     if due_at.tzinfo is None:
         due_at = due_at.replace(tzinfo=UTC)
-    return due_at.astimezone(UTC).isoformat()
+    moment = due_at.astimezone(UTC)
+    if moment <= datetime.now(UTC):
+        raise HTTPException(status_code=422, detail="截止时间要晚于现在")
+    return moment.isoformat()
+
+
+def _learner_sees(entry: TaskProgress) -> bool:
+    """学习者任务页上看得见的：没撤销，并且要么做完了、要么布置人还绑定着。"""
+    return entry.task.cancelled_at is None and (entry.completed or entry.guide_bound)
 
 
 def build_learner_task_router() -> APIRouter:
@@ -31,11 +49,11 @@ def build_learner_task_router() -> APIRouter:
 
     @router.get("/tasks", response_model=list[TaskOut])
     def learner_tasks(learner_id: str = Depends(learner_id_for)) -> list[TaskOut]:
-        """布置给这名学习者的任务，按布置先后；已撤销的不算。"""
+        """布置给这名学习者的任务，按布置先后。"""
         return [
             TaskOut.from_progress(entry)
             for entry in tasks_for_learner(learner_id)
-            if entry.task.cancelled_at is None
+            if _learner_sees(entry)
         ]
 
     return router
@@ -44,15 +62,36 @@ def build_learner_task_router() -> APIRouter:
 def build_guide_task_router(coordinator: Coordinator) -> APIRouter:
     router = APIRouter(prefix="/guide")
 
+    @router.get("/tasks", response_model=list[TaskOut])
+    def assigned_tasks(guide: GuideAccount = GUIDE) -> list[TaskOut]:
+        """已布置的任务与进度，最近布置的在前；已撤销的也列出来，带撤销时间。"""
+        return [TaskOut.from_progress(entry) for entry in tasks_by_guide(guide.id)]
+
     @router.post("/tasks", response_model=TaskOut, status_code=201)
     def assign_task(body: TaskIn, guide: GuideAccount = GUIDE) -> TaskOut:
         """布置一条学习任务：指导者点了确认才走到这里，布置即生效。"""
+        if not is_bound(guide.id, body.learner_id):
+            raise HTTPException(status_code=404, detail="没有绑定这位学习者")
         point = coordinator.knowledge_point(body.knowledge_point_id)
         if point is None:
             raise HTTPException(status_code=404, detail="图谱里没有这个知识点")
-        due_at = _due_at_in_utc(body.due_at)
-        return TaskOut.from_progress(
-            create_task(guide.id, body.learner_id, point, body.target_count, due_at)
-        )
+        try:
+            created = create_task(
+                guide.id, body.learner_id, point, body.target_count, _due_at_in_utc(body.due_at)
+            )
+        except DuplicateOpenTask as exc:
+            raise HTTPException(status_code=409, detail="这个知识点已有进行中的任务") from exc
+        return TaskOut.from_progress(created)
+
+    @router.post("/tasks/{task_id}/cancel", response_model=TaskOut)
+    def cancel_assigned_task(task_id: int, guide: GuideAccount = GUIDE) -> TaskOut:
+        """撤销一条任务：它不再接管学习循环，学习者任务页也不再显示。"""
+        try:
+            entry = cancel_task(guide.id, task_id)
+        except UnknownTask as exc:
+            raise HTTPException(status_code=404, detail="没有这条任务") from exc
+        except TaskAlreadyCompleted as exc:
+            raise HTTPException(status_code=409, detail="任务已经做完，不能撤销") from exc
+        return TaskOut.from_progress(entry)
 
     return router

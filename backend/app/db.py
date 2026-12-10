@@ -147,7 +147,8 @@ def ensure_schema() -> None:
             """
         )
         connection.execute(
-            "CREATE INDEX IF NOT EXISTS idx_learning_tasks_learner ON learning_tasks (learner_id, id)"
+            "CREATE INDEX IF NOT EXISTS idx_learning_tasks_learner "
+            "ON learning_tasks (learner_id, id)"
         )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_learning_tasks_guide ON learning_tasks (guide_id, id)"

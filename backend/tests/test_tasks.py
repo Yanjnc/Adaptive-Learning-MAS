@@ -8,12 +8,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from conftest import Learner
-from fake_questions import ReferenceVariantProvider
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -49,9 +49,7 @@ def enrol(client: TestClient) -> str:
     registration = client.post("/api/learners/register", headers=ANON, json=CREDS)
     assert registration.status_code == 200, registration.text
     assert client.post("/guide/register", json=GUIDE_CREDS).status_code == 200
-    bound = client.post(
-        "/guide/learners", json={"invite_code": registration.json()["invite_code"]}
-    )
+    bound = client.post("/guide/learners", json={"invite_code": registration.json()["invite_code"]})
     assert bound.status_code == 201, bound.text
     return cast(str, registration.json()["learner_id"])
 
@@ -61,9 +59,7 @@ def stable(task: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in task.items() if key not in {"id", "created_at"}}
 
 
-def test_guide_assigns_a_task_and_the_learner_sees_it(
-    client: TestClient, learner: Learner
-) -> None:
+def test_guide_assigns_a_task_and_the_learner_sees_it(client: TestClient, learner: Learner) -> None:
     """指导者布置 → 学习者在任务页看到同一条：题量 3、还没作答、进行中。"""
     enrol(client)
 
@@ -84,7 +80,9 @@ def test_guide_assigns_a_task_and_the_learner_sees_it(
     assert [stable(task) for task in listed.json()] == [stable(created)]
 
 
-def test_open_task_takes_priority_over_system_planning(client: TestClient, learner: Learner) -> None:
+def test_open_task_takes_priority_over_system_planning(
+    client: TestClient, learner: Learner
+) -> None:
     """任务优先于系统规划：新学习者本该从入口知识点练起，布置了「凑十法」就直接练它。"""
     enrol(client)
     assert learner.question(ANON)["knowledge_point"]["id"] == "add-within-10"
@@ -192,7 +190,11 @@ def test_tasks_can_only_be_assigned_to_a_bound_learner(client: TestClient) -> No
     assert (
         client.post(
             "/guide/tasks",
-            json={"learner_id": "anon-learner", "knowledge_point_id": "make-ten", "target_count": 3},
+            json={
+                "learner_id": "anon-learner",
+                "knowledge_point_id": "make-ten",
+                "target_count": 3,
+            },
         ).status_code
         == 401
     )
@@ -208,9 +210,7 @@ def test_tasks_can_only_be_assigned_to_a_bound_learner(client: TestClient) -> No
     assert unbound.status_code == 404
     assert client.get("/api/tasks", headers=ANON).json() == []
 
-    bound = client.post(
-        "/guide/learners", json={"invite_code": registration.json()["invite_code"]}
-    )
+    bound = client.post("/guide/learners", json={"invite_code": registration.json()["invite_code"]})
     assert bound.status_code == 201
     assign(client, "make-ten", target_count=3)
 
@@ -272,3 +272,151 @@ def test_due_date_is_kept_and_returned_in_utc(client: TestClient) -> None:
 
     without_offset = assign(client, "add-within-10", target_count=3, due_at="2026-12-20T10:00:00")
     assert without_offset["due_at"] == "2026-12-20T10:00:00+00:00"
+
+
+def test_a_due_date_in_the_past_is_rejected(client: TestClient) -> None:
+    """截止时间必须晚于现在：布置一条已经过期的任务没有意义。"""
+    enrol(client)
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+
+    response = client.post(
+        "/guide/tasks",
+        json={
+            "learner_id": "anon-learner",
+            "knowledge_point_id": "make-ten",
+            "target_count": 3,
+            "due_at": yesterday,
+        },
+    )
+    assert response.status_code == 422
+    assert client.get("/api/tasks", headers=ANON).json() == []
+
+
+def test_guide_sees_progress_of_assigned_tasks_as_the_learner_answers(
+    client: TestClient, learner: Learner
+) -> None:
+    """完成进度回写：指导者端任务列表里的进度跟着孩子的作答走，做完即标记完成。"""
+    enrol(client)
+    first = assign(client, "make-ten", target_count=2)
+    second = assign(client, "add-within-20-no-carry", target_count=5)
+
+    learner.answer_correctly(ANON)
+    learner.answer_correctly(ANON)
+
+    listed = client.get("/guide/tasks").json()
+    assert [task["id"] for task in listed] == [second["id"], first["id"]]  # 最近布置的在前
+    by_id = {task["id"]: task for task in listed}
+    assert by_id[first["id"]]["answered_count"] == 2
+    assert by_id[first["id"]]["completed"] is True
+    assert by_id[second["id"]]["answered_count"] == 0
+    assert by_id[second["id"]]["completed"] is False
+
+
+def days_from_now(days: int) -> str:
+    return (datetime.now(UTC) + timedelta(days=days)).isoformat()
+
+
+def test_open_tasks_run_in_due_date_order_then_assignment_order(
+    client: TestClient, learner: Learner
+) -> None:
+    """多条任务怎么排：有截止的先、截止早的先；没截止的排在后面；同级按布置先后。
+
+    布置顺序是：无截止 A → 截止较晚 B → 截止较早 C → 无截止 D。
+    """
+    enrol(client)
+    assign(client, "make-ten")
+    assign(client, "add-within-20-carry", due_at=days_from_now(20))
+    assign(client, "subtract-within-10", due_at=days_from_now(10))
+    assign(client, "mixed-within-20")
+
+    for point in ("subtract-within-10", "add-within-20-carry", "make-ten", "mixed-within-20"):
+        assert point_of(learner) == point
+        assert learner.progress(ANON)["task"]["knowledge_point"]["id"] == point
+        for _ in range(3):
+            learner.answer_correctly(ANON)
+
+    assert learner.progress(ANON)["task"] is None
+    assert point_of(learner) == "add-within-10"
+
+
+def test_cancelled_task_leaves_the_loop_and_the_learner_page(
+    client: TestClient, learner: Learner
+) -> None:
+    """撤销：任务不再接管学习循环，学习者任务页不再显示；作答记录保留；重复撤销无副作用。"""
+    enrol(client)
+    task = assign(client, "make-ten", target_count=5)
+    learner.answer_correctly(ANON)
+
+    cancelled = client.post(f"/guide/tasks/{task['id']}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["cancelled_at"] is not None
+    assert cancelled.json()["answered_count"] == 1
+    assert point_of(learner) == "add-within-10"
+    assert learner.progress(ANON)["task"] is None
+    assert client.get("/api/tasks", headers=ANON).json() == []
+
+    (listed,) = client.get("/guide/tasks").json()
+    assert listed["cancelled_at"] == cancelled.json()["cancelled_at"]
+
+    assert client.post(f"/guide/tasks/{task['id']}/cancel").status_code == 200
+
+    # 撤销之后同一个知识点可以重新布置，进度从这次布置起算。
+    reassigned = assign(client, "make-ten", target_count=2)
+    assert reassigned["answered_count"] == 0
+    assert [task["id"] for task in client.get("/api/tasks", headers=ANON).json()] == [
+        reassigned["id"]
+    ]
+
+
+def test_a_completed_task_cannot_be_cancelled(client: TestClient, learner: Learner) -> None:
+    """已经做完的任务是历史，不能再撤销。"""
+    enrol(client)
+    task = assign(client, "make-ten", target_count=2)
+    learner.answer_correctly(ANON)
+    learner.answer_correctly(ANON)
+
+    assert client.post(f"/guide/tasks/{task['id']}/cancel").status_code == 409
+    assert client.get("/api/tasks", headers=ANON).json()[0]["completed"] is True
+
+
+def test_a_guide_only_sees_and_cancels_their_own_tasks(
+    client: TestClient, other_device: TestClient
+) -> None:
+    """任务按指导者归属：另一位指导者看不到、也撤销不了别人布置的任务。"""
+    enrol(client)
+    task = assign(client, "make-ten", target_count=3)
+    registered = other_device.post(
+        "/guide/register", json={"username": "李老师", "password": "teacherpass123"}
+    )
+    assert registered.status_code == 200
+
+    assert other_device.get("/guide/tasks").json() == []
+    assert other_device.post(f"/guide/tasks/{task['id']}/cancel").status_code == 404
+    assert [entry["id"] for entry in client.get("/guide/tasks").json()] == [task["id"]]
+
+
+def test_unbinding_suspends_the_guides_open_tasks(client: TestClient, learner: Learner) -> None:
+    """解绑只动绑定关系：TA 布置的任务留在表里但不再生效，重新绑定即恢复。
+
+    否则孩子会被一位已经解绑的指导者留下的任务卡在那个知识点上。
+    """
+    registration = client.post("/api/learners/register", headers=ANON, json=CREDS)
+    invite_code = registration.json()["invite_code"]
+    assert client.post("/guide/register", json=GUIDE_CREDS).status_code == 200
+    assert client.post("/guide/learners", json={"invite_code": invite_code}).status_code == 201
+    task = assign(client, "make-ten", target_count=5)
+    assert point_of(learner) == "make-ten"
+
+    assert client.delete("/guide/learners/anon-learner").status_code == 204
+
+    assert client.get("/api/tasks", headers=ANON).json() == []
+    assert learner.progress(ANON)["task"] is None
+    assert point_of(learner) == "add-within-10"
+    assert [entry["id"] for entry in client.get("/guide/tasks").json()] == [task["id"]]
+
+    assert client.post("/guide/learners", json={"invite_code": invite_code}).status_code == 201
+
+    assert point_of(learner) == "make-ten"
+    (restored,) = client.get("/api/tasks", headers=ANON).json()
+    assert restored["id"] == task["id"]
+    assert restored["answered_count"] == 0

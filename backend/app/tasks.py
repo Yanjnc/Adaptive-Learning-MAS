@@ -16,7 +16,6 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from app.accounts import is_bound
 from app.db import connect, ensure_schema
 from app.models import KnowledgePoint
 
@@ -38,14 +37,25 @@ class LearningTask:
 
 @dataclass(frozen=True)
 class TaskProgress:
-    """一条任务连同它做到哪了：布置之后在任务知识点上的作答数。"""
+    """一条任务连同它做到哪了：布置之后在任务知识点上的作答数。
+
+    ``guide_bound`` 是布置它的指导者此刻是否仍与这位学习者绑定。解绑只动绑定
+    关系、任务留在表里，但不再生效——重新绑定即恢复，学习者不会被一位已经
+    解绑的指导者留下的任务卡住。
+    """
 
     task: LearningTask
     answered_count: int
+    guide_bound: bool
 
     @property
     def completed(self) -> bool:
         return self.answered_count >= self.task.target_count
+
+    @property
+    def open(self) -> bool:
+        """进行中：没撤销、题量没做完，而且布置它的指导者还绑定着这位学习者。"""
+        return self.task.cancelled_at is None and not self.completed and self.guide_bound
 
 
 # 任务连同进度一起取：进度是布置之后同知识点的作答数，不另存。
@@ -57,7 +67,9 @@ SELECT t.id, t.guide_id, g.username AS guide_name, t.learner_id,
        (SELECT COUNT(*) FROM answer_records a
          WHERE a.learner_id = t.learner_id
            AND a.knowledge_point_id = t.knowledge_point_id
-           AND a.id > t.start_record_id) AS answered_count
+           AND a.id > t.start_record_id) AS answered_count,
+       EXISTS (SELECT 1 FROM guide_learners b
+                WHERE b.guide_id = t.guide_id AND b.learner_id = t.learner_id) AS guide_bound
 FROM learning_tasks t
 LEFT JOIN guide_accounts g ON g.id = t.guide_id
 """
@@ -83,7 +95,30 @@ def _row_to_progress(row: sqlite3.Row) -> TaskProgress:
             cancelled_at=None if row["cancelled_at"] is None else str(row["cancelled_at"]),
         ),
         answered_count=int(row["answered_count"]),
+        guide_bound=bool(row["guide_bound"]),
     )
+
+
+# 「题量还没做完」写成 SQL 条件：撤销与学习者作答并发时，由 SQLite 的单写者
+# 保证判断与写入之间不会插进一条让任务刚好做完的作答。
+_STILL_SHORT_OF_TARGET = """
+target_count > (SELECT COUNT(*) FROM answer_records a
+                 WHERE a.learner_id = learning_tasks.learner_id
+                   AND a.knowledge_point_id = learning_tasks.knowledge_point_id
+                   AND a.id > learning_tasks.start_record_id)
+"""
+
+
+class DuplicateOpenTask(Exception):
+    """这位学习者在这个知识点上已经有一条进行中的任务。"""
+
+
+class UnknownTask(Exception):
+    """任务不存在，或不是这位指导者布置的——对外不区分，免得探出别人的任务。"""
+
+
+class TaskAlreadyCompleted(Exception):
+    """任务已经做完，是历史记录，不能再撤销。"""
 
 
 def create_task(
@@ -93,10 +128,20 @@ def create_task(
     target_count: int,
     due_at: str | None,
 ) -> TaskProgress:
-    """布置一条任务；进度从布置之后算起，布置前练过的不算。"""
+    """布置一条任务；进度从布置之后算起，布置前练过的不算。
+
+    同一学习者同一知识点已有进行中的任务时抛 ``DuplicateOpenTask``：两条任务
+    会数同一批作答，孩子等于被布置了两遍，指导者那边却看不出区别。
+    """
     ensure_schema()
     created_at = _now()
     with closing(connect()) as connection, connection:
+        clash = connection.execute(
+            _SELECT + " WHERE t.learner_id = ? AND t.knowledge_point_id = ?",
+            (learner_id, knowledge_point.id),
+        ).fetchall()
+        if any(_row_to_progress(row).open for row in clash):
+            raise DuplicateOpenTask(knowledge_point.id)
         anchor = connection.execute(
             "SELECT COALESCE(MAX(id), 0) FROM answer_records WHERE learner_id = ?",
             (learner_id,),
@@ -122,10 +167,7 @@ def create_task(
         if cursor.lastrowid is None:
             raise RuntimeError("学习任务写入后拿不到 ID")
         task_id = int(cursor.lastrowid)
-    created = get_task(task_id)
-    if created is None:  # 刚插入却读不到，只可能是库被外部改动；别返回一个半截对象。
-        raise RuntimeError("学习任务写入后读不到")
-    return created
+    return get_task(task_id) or _vanished(task_id)
 
 
 def get_task(task_id: int) -> TaskProgress | None:
@@ -155,6 +197,44 @@ def tasks_by_guide(guide_id: int) -> list[TaskProgress]:
     return [_row_to_progress(row) for row in rows]
 
 
+def cancel_task(guide_id: int, task_id: int) -> TaskProgress:
+    """撤销一条任务；撤销后它不再接管学习循环，作答记录原样保留。
+
+    重复撤销直接返回现状。已经做完的任务抛 ``TaskAlreadyCompleted``；
+    任务不存在或不是这位指导者布置的抛 ``UnknownTask``。
+    """
+    ensure_schema()
+    with closing(connect()) as connection, connection:
+        owned = connection.execute(
+            "SELECT 1 FROM learning_tasks WHERE id = ? AND guide_id = ?", (task_id, guide_id)
+        ).fetchone()
+        if owned is None:
+            raise UnknownTask(task_id)
+        cursor = connection.execute(
+            f"""
+            UPDATE learning_tasks SET cancelled_at = ?
+            WHERE id = ? AND cancelled_at IS NULL AND {_STILL_SHORT_OF_TARGET}
+            """,
+            (_now(), task_id),
+        )
+        settled = cursor.rowcount > 0 or (
+            connection.execute(
+                "SELECT cancelled_at FROM learning_tasks WHERE id = ?", (task_id,)
+            ).fetchone()["cancelled_at"]
+            is not None
+        )
+    # 回读必须等事务提交之后：另开一条连接在提交前读，读到的是撤销前的旧值。
+    # 没撤销成又没有撤销记录，只剩一种可能——题量刚好做完；撤销过的直接返回现状。
+    if not settled:
+        raise TaskAlreadyCompleted(task_id)
+    return get_task(task_id) or _vanished(task_id)
+
+
+def _vanished(task_id: int) -> TaskProgress:
+    """刚写进去却读不回来，只可能是库被外部改动；别返回一个半截对象。"""
+    raise RuntimeError(f"学习任务 {task_id} 写入后读不到")
+
+
 def _run_order(entry: TaskProgress) -> tuple[bool, str, int]:
     """先后规则：有截止的先、截止早的先；没截止的排在最后，彼此按布置先后。"""
     task = entry.task
@@ -162,18 +242,8 @@ def _run_order(entry: TaskProgress) -> tuple[bool, str, int]:
 
 
 def active_task(learner_id: str) -> TaskProgress | None:
-    """协调者现在该排进学习循环的那条任务（spec 实现决策 8）。
-
-    只认「有效的」任务：没撤销、题量没做完，而且布置它的指导者仍与学习者
-    绑定——解绑后那些任务不再接管学习循环，重新绑定即恢复，学习者不会被
-    一位已经解绑的指导者留下的任务卡住。
-    """
-    open_tasks = [
-        entry
-        for entry in tasks_for_learner(learner_id)
-        if entry.task.cancelled_at is None
-        and not entry.completed
-        and is_bound(entry.task.guide_id, learner_id)
-    ]
-    open_tasks.sort(key=_run_order)
+    """协调者现在该排进学习循环的那条任务（spec 实现决策 8）；没有进行中的任务就是 None。"""
+    open_tasks = sorted(
+        (entry for entry in tasks_for_learner(learner_id) if entry.open), key=_run_order
+    )
     return open_tasks[0] if open_tasks else None
