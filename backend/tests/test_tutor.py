@@ -21,8 +21,10 @@ from app.providers import LLMTimeoutError
 from app.providers.fake import ScriptedProvider
 
 HEADERS = {"X-Learner-Id": "learner-a"}
-QUESTION = json.dumps({"stem": "2 + 5 = ?", "answer": 7}, ensure_ascii=False)
-EASIER = json.dumps({"stem": "1 + 4 = ?", "answer": 5}, ensure_ascii=False)
+QUESTION = json.dumps(
+    {"stem": "2 + 5 = ?", "answer": 7, "solution": "2 + 5 = 7"}, ensure_ascii=False
+)
+EASIER = json.dumps({"stem": "1 + 4 = ?", "answer": 5, "solution": "1 + 4 = 5"}, ensure_ascii=False)
 GUIDANCE = "先看看 2 + 5 是什么意思：从 2 开始往后数 5 个，你数到了几呀？"
 REVEALING = "这道题很简单，答案是 7。"
 # 兜底提示是确定性文案：引用例题与当前题面，绝不包含答案。
@@ -125,7 +127,7 @@ def test_revealing_reply_is_replaced_by_the_fallback_hint(db_path: Path) -> None
     assert reply["reply"] == FALLBACK_HINT
     assert [entry["role"] for entry in history] == ["learner", "tutor"]
     assert history[-1]["degraded"] is True
-    assert feedback.json() == {"correct": True}
+    assert feedback.json() == {"correct": True, "solution": "2 + 5 = 7"}
 
 
 def test_provider_failure_falls_back_and_the_loop_continues(db_path: Path) -> None:
@@ -144,7 +146,7 @@ def test_provider_failure_falls_back_and_the_loop_continues(db_path: Path) -> No
 
     assert response.status_code == 200
     assert reply == {"reply": FALLBACK_HINT, "degraded": True}
-    assert feedback.json() == {"correct": True}
+    assert feedback.json() == {"correct": True, "solution": "2 + 5 = 7"}
     assert next_question["stem"] == "1 + 4 = ?"
 
 

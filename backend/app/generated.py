@@ -26,6 +26,7 @@ class GeneratedQuestion:
     slot: int
     stem: str
     answer: int
+    solution: str
     source: str
 
 
@@ -69,8 +70,8 @@ def save_generated(question: GeneratedQuestion) -> GeneratedQuestion:
         connection.execute(
             """
             INSERT OR IGNORE INTO generated_questions (
-                question_id, knowledge_point_id, difficulty, slot, stem, answer, source
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                question_id, knowledge_point_id, difficulty, slot, stem, answer, solution, source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 question.id,
@@ -79,6 +80,7 @@ def save_generated(question: GeneratedQuestion) -> GeneratedQuestion:
                 question.slot,
                 question.stem,
                 question.answer,
+                question.solution,
                 question.source,
             ),
         )
@@ -97,5 +99,6 @@ def _row_to_generated(row: sqlite3.Row) -> GeneratedQuestion:
         slot=int(row["slot"]),
         stem=row["stem"],
         answer=int(row["answer"]),
+        solution=row["solution"],
         source=row["source"],
     )

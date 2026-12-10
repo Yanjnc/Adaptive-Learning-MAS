@@ -26,6 +26,10 @@ _TUTOR = "角色: Tutor"
 _SIMPLE_ADDITION = re.compile(r"^(\d+) \+ (\d+) = \?$")
 _UNKNOWN_ON_LEFT = re.compile(r"^\? \+ (\d+) = (\d+)$")
 _UNKNOWN_ON_RIGHT = re.compile(r"^(\d+) \+ \? = (\d+)$")
+_FULL_WIDTH = str.maketrans(
+    {"＋": "+", "－": "-", "−": "-", "＝": "=", "？": "?", "，": ",", "　": " "}
+)
+_TOKEN = re.compile(r"\d+|[+\-?]")
 
 
 class ReferenceVariantProvider(LLMProvider):
@@ -46,7 +50,10 @@ class ReferenceVariantProvider(LLMProvider):
         reference = point.question_at(difficulty, 0)
         stem = _variant(reference.stem)
         self.answers[stem] = reference.answer
-        return json.dumps({"stem": stem, "answer": reference.answer}, ensure_ascii=False)
+        return json.dumps(
+            {"stem": stem, "answer": reference.answer, "solution": _solution_for(stem)},
+            ensure_ascii=False,
+        )
 
     def _tutor_reply(self, prompt: str) -> str:
         """引导模板：只指向题目与例题、问一个小问题，不说答案。"""
@@ -90,3 +97,54 @@ def _variant(stem: str) -> str:
         return f"? + {known} = {total}"
 
     return stem
+
+
+def _solution_for(stem: str) -> str:
+    """给假 provider 出的题生成一段能过校验门的确定性解题步骤。
+
+    与生产无关的一小段算术：把每道等式左式逐步写成「累计值 运算 项 = 新值」，
+    于是「答对即公布」在测试里也有真实步骤可断言，而不是拿一句占位文字蒙混。
+    """
+    steps: list[str] = []
+    for part in _normalise(stem).split(","):
+        steps.extend(_part_steps(part.strip()))
+    return "，".join(steps)
+
+
+def _part_steps(part: str) -> list[str]:
+    left, right = part.split("=")
+    left, right = left.strip(), right.strip()
+    if "?" in left and right.isdigit():
+        return _unknown_steps(left, int(right))
+    return _chain_steps(left)
+
+
+def _chain_steps(left: str) -> list[str]:
+    tokens = _tokens(left)
+    steps: list[str] = []
+    value = int(tokens[0])
+    index = 1
+    while index < len(tokens):
+        operator = tokens[index]
+        operand = int(tokens[index + 1])
+        result = value + operand if operator == "+" else value - operand
+        steps.append(f"{value} {operator} {operand} = {result}")
+        value = result
+        index += 2
+    return steps
+
+
+def _unknown_steps(left: str, total: int) -> list[str]:
+    known = next(int(token) for token in _tokens(left) if token.isdigit())
+    return [f"{total} - {known} = {total - known}"]
+
+
+def _tokens(expression: str) -> list[str]:
+    compact = "".join(expression.split())
+    tokens = _TOKEN.findall(compact)
+    assert "".join(tokens) == compact, f"表达式无法解析: {expression!r}"
+    return tokens
+
+
+def _normalise(text: str) -> str:
+    return text.translate(_FULL_WIDTH)

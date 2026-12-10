@@ -295,4 +295,7 @@ def test_records_saved_before_difficulty_existed_still_load(
 
         records = old_learner.records(LEARNER_HEADERS)
         assert [record["difficulty"] for record in records] == ["medium"]
-        assert old_learner.answer_correctly(LEARNER_HEADERS) == {"correct": True}
+        assert old_learner.answer_correctly(LEARNER_HEADERS) == {
+            "correct": True,
+            "solution": "4 + 3 = 7",
+        }

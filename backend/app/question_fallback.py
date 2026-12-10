@@ -16,7 +16,7 @@ from typing import Literal
 from app.graph import KnowledgePointNode
 from app.models import Difficulty
 from app.question_generation import QuestionDraft, QuestionGenerationError
-from app.question_validation import QuestionInvalid, validate_question
+from app.question_validation import QuestionInvalid, validate_question, validate_solution
 
 _FULL_WIDTH = str.maketrans(
     {"＋": "+", "－": "-", "−": "-", "＝": "=", "？": "?", "，": ",", "　": " "}
@@ -43,6 +43,7 @@ class _Candidate:
 
     stem: str
     answer: int
+    solution: str
     feature: str | None
     signature: tuple[bool, ...]
     magnitude: int
@@ -110,6 +111,7 @@ def fallback_draft(point: KnowledgePointNode, difficulty: Difficulty, slot: int)
             continue
         try:
             validate_question(candidate.stem, candidate.answer, band)
+            validate_solution(candidate.stem, candidate.answer, candidate.solution)
         except QuestionInvalid:
             continue
         candidates.append(candidate)
@@ -126,7 +128,7 @@ def fallback_draft(point: KnowledgePointNode, difficulty: Difficulty, slot: int)
     # 三档把池子均分成三段：低档从头部取，高档从靠后取；slot 在同一段内换题。
     tier_offset = _TIER_RANK[difficulty] * (len(pool) // 3)
     chosen = pool[(tier_offset + slot) % len(pool)]
-    return QuestionDraft(stem=chosen.stem, answer=chosen.answer)
+    return QuestionDraft(stem=chosen.stem, answer=chosen.answer, solution=chosen.solution)
 
 
 def _select_pool(
@@ -193,6 +195,7 @@ def _chain_candidates(template: _Chain) -> Iterator[_Candidate]:
             yield _Candidate(
                 stem=stem,
                 answer=answer,
+                solution=_format_chain_solution(candidate_operands, template.operators),
                 feature=_chain_feature(candidate_operands, template.operators),
                 signature=tuple(operand >= 10 for operand in candidate_operands),
                 magnitude=sum(candidate_operands),
@@ -211,6 +214,7 @@ def _unknown_candidates(template: _Unknown) -> Iterator[_Candidate]:
             yield _Candidate(
                 stem=stem,
                 answer=answer,
+                solution=f"{total} - {known} = {answer}",
                 feature=_binary_feature("+", known, answer),
                 signature=(known >= 10, total >= 10),
                 magnitude=known + answer,
@@ -241,6 +245,10 @@ def _relation_candidates(template: _Relation) -> Iterator[_Candidate]:
             yield _Candidate(
                 stem=stem,
                 answer=answer,
+                solution=(
+                    f"{x} {template.operator} {y} = {result}"
+                    f"，{left} {template.target_operator} {right} = {answer}"
+                ),
                 feature=_binary_feature(template.operator, x, y),
                 signature=(x >= 10, y >= 10),
                 magnitude=x + y,
@@ -309,6 +317,17 @@ def _format_chain(operands: tuple[int, ...], operators: tuple[str, ...]) -> str:
     for operator, operand in zip(operators, operands[1:], strict=True):
         parts.append(f"{operator} {operand}")
     return " ".join(parts) + " = ?"
+
+
+def _format_chain_solution(operands: tuple[int, ...], operators: tuple[str, ...]) -> str:
+    """把左结合链一步步写成等式：``7 + 6 - 5 = ?`` → ``7 + 6 = 13，13 - 5 = 8``。"""
+    steps: list[str] = []
+    value = operands[0]
+    for operator, operand in zip(operators, operands[1:], strict=True):
+        result = value + operand if operator == "+" else value - operand
+        steps.append(f"{value} {operator} {operand} = {result}")
+        value = result
+    return "，".join(steps)
 
 
 def _format_unknown(known: int, unknown_on_left: bool, total: int) -> str:

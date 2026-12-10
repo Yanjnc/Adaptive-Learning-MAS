@@ -22,8 +22,10 @@ from app.providers import LLMTimeoutError
 from app.providers.fake import ScriptedProvider
 
 HEADERS = {"X-Learner-Id": "learner-a"}
-VALID = json.dumps({"stem": "2 + 5 = ?", "answer": 7}, ensure_ascii=False)
-WRONG_ANSWER = json.dumps({"stem": "2 + 5 = ?", "answer": 8}, ensure_ascii=False)
+VALID = json.dumps({"stem": "2 + 5 = ?", "answer": 7, "solution": "2 + 5 = 7"}, ensure_ascii=False)
+WRONG_ANSWER = json.dumps(
+    {"stem": "2 + 5 = ?", "answer": 8, "solution": "2 + 5 = 8"}, ensure_ascii=False
+)
 
 
 @pytest.fixture(autouse=True)
@@ -52,7 +54,7 @@ def test_generated_question_is_presented_and_snapshotted(db_path: Path) -> None:
         feedback = client.post(
             "/api/answers", headers=HEADERS, json={"question_id": question["id"], "answer": "7"}
         )
-        assert feedback.json() == {"correct": True}
+        assert feedback.json() == {"correct": True, "solution": "2 + 5 = 7"}
         assert len(provider.calls) == 1  # 提交判分时重算 current_question，命中缓存
 
         records = client.get("/api/answers", headers=HEADERS).json()
@@ -88,9 +90,11 @@ def test_prompt_carries_point_example_and_reference_question(db_path: Path) -> N
     "bad_output",
     [
         WRONG_ANSWER,  # 算式错：2 + 5 不是 8
-        json.dumps({"stem": "12 + 5 = ?", "answer": 17}),  # 数值越界
-        json.dumps({"stem": "1 + 2 + 3 = ?", "answer": 6}),  # 档位不符（中档只收两项）
-        json.dumps({"stem": "2 + 5 = ?", "answer": "7"}),  # 答案不是整数
+        json.dumps({"stem": "12 + 5 = ?", "answer": 17, "solution": "12 + 5 = 17"}),  # 数值越界
+        json.dumps(
+            {"stem": "1 + 2 + 3 = ?", "answer": 6, "solution": "1 + 2 = 3，3 + 3 = 6"}
+        ),  # 档位不符（中档只收两项）
+        json.dumps({"stem": "2 + 5 = ?", "answer": "7", "solution": "2 + 5 = 7"}),  # 答案不是整数
         "不是 JSON",  # 非 JSON
     ],
 )
@@ -133,7 +137,9 @@ def test_exhausted_retries_degrade_to_an_example_variant(db_path: Path) -> None:
             json={"question_id": question["id"], "answer": str(solve_stem(question["stem"]))},
         )
 
-    assert feedback.json() == {"correct": True}
+    assert feedback.json()["correct"] is True
+    # 降级题同样带步骤：答对即公布，不因 provider 不可用就空着。
+    assert feedback.json()["solution"]
     assert len(provider.calls) == 3
     stored = get_generated("add-within-10", Difficulty.MEDIUM, 0)
     assert stored is not None

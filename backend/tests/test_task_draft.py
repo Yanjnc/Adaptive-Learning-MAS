@@ -23,11 +23,16 @@ CREDS = {"username": "小明", "password": "mypassword123"}
 GUIDE_CREDS = {"username": "陈老师", "password": "teacherpass123"}
 
 # 假 provider 对出题请求的回答：一道答案为 3 的题，学习者照着答就能答对。
-QUESTION = json.dumps({"stem": "1 + 2 = ?", "answer": 3}, ensure_ascii=False)
+QUESTION = json.dumps(
+    {"stem": "1 + 2 = ?", "answer": 3, "solution": "1 + 2 = 3"}, ensure_ascii=False
+)
 # 「20以内加减混合」要求三项运算，上面那道两项题过不了校验门、每次取题都会
 # 退到例题变形，而变形题的答案不一定是 3。这个知识点单独给一道三项、答案仍是
 # 3 的题面，整条学习路径才能一路答对。
-MIXED_QUESTION = json.dumps({"stem": "1 + 4 - 2 = ?", "answer": 3}, ensure_ascii=False)
+MIXED_QUESTION = json.dumps(
+    {"stem": "1 + 4 - 2 = ?", "answer": 3, "solution": "1 + 4 = 5，5 - 2 = 3"},
+    ensure_ascii=False,
+)
 # 全图谱的掌握顺序（每点连对 3 题即掌握）；最后多答一道，让「最久没练」有唯一答案。
 LEARNING_PATH = [
     "add-within-10",
