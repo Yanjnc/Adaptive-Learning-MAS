@@ -160,7 +160,7 @@ cd frontend && npm ci && npm run dev
 
 系统在 **LLM 调用的边界**上把每次调用记成一行结构化轨迹（**trace v0**），落 `agent_traces` 表，经 `GET /guide/trace` 只读下发，供导师评审时核对「哪个智能体、就哪道题、用哪个 provider、成功还是降级、花了多久、产出了什么」。**行由后端生成，前端零拼装、零补全**——「可解释性」拿得出可核对的行，而不是界面上编出来的说明。
 
-轨迹覆盖 provider 调用边界（出题、Tutor 非流式与流式），**外加出题兜底那一行**：重试耗尽改用例题变形时，协调者补记一行 `provider=fallback`，让时间线不只留一串失败、而无「最后用了兜底」的记录。除此之外不是全链路日志；Token 用量不记（属完整范围的 `llm_calls`，见 #8）。
+轨迹覆盖 provider 调用边界（出题、Tutor 非流式与流式），**外加两条兜底行**：出题重试耗尽改用例题变形时，协调者补记一行 `provider=fallback`；**Tutor 故障**（调用失败、空回复）换成兜底提示时同样补一行 `provider=fallback`，摘要就是学习者看到的那条兜底提示——让时间线不只留一串失败、而无「最后用了兜底」的记录。泄题护栏那行本身已经记了兜底提示，不重复记第二行。除此之外不是全链路日志；Token 用量不记（属完整范围的 `llm_calls`，见 #8）。
 
 ### trace v0 的 13 字段（+ 自增主键 `id`）
 
@@ -173,10 +173,10 @@ cd frontend && npm ci && npm run dev
 | `question_id` | 稳定题 ID（由出题位决定，见实现决策 17），据此与屏幕上的那道题对齐 |
 | `knowledge_point` | **知识点** ID；显示名称由前端取图谱数据补，轨迹行不冗余存 |
 | `difficulty` | **难度档**：`low` / `medium` / `high` |
-| `attempt` | 重试序号，0 起；出题每次尝试一行，兜底行接在最后一次尝试之后（如 3 次重试后为 3），Tutor 固定 0 |
+| `attempt` | 重试序号，0 起；出题每次尝试一行，兜底行接在最后一次尝试之后（如 3 次重试后为 3）；Tutor 每次调用一行、固定 0，故障兜底行接在其后为 1 |
 | `outcome` | `ok` / `failed` / `degraded`，语义见下 |
 | `degraded_reason` | 降级或拒绝的原因，`outcome=degraded` 时必填 |
-| `provider` | 产出这一行的来源：`deepseek`（真实调用）/ `missing_key`（缺 key 的占位实现）/ `fallback`（出题重试耗尽后的例题变形兜底行，不是一次 provider 调用）；测试注入的假实现记为 `scripted` |
+| `provider` | 产出这一行的来源：`deepseek`（真实调用）/ `missing_key`（缺 key 的占位实现）/ `fallback`（出题重试耗尽后的例题变形、Tutor 故障换上的兜底提示——都不是一次 provider 调用）；测试注入的假实现记为 `scripted` |
 | `latency_ms` | 调用边界耗时（毫秒） |
 | `input_kind` | 输入形态：`question_generation` / `tutor_reply` / `tutor_stream` |
 | `output_summary` | 产出摘要，由后端截断（正文 120 字、原因 200 字） |
@@ -195,7 +195,7 @@ cd frontend && npm ci && npm run dev
 | --- | --- | --- |
 | `ok` | provider 产出了可用结果 | 正常路径 |
 | `failed` | provider 有输出，但被校验门或解析拒绝（会重试） | 该次尝试失败，仍可回 200 |
-| `degraded` | 系统走了兜底：provider 不可用（缺 key、超时、故障、空回复），或模型回复被护栏换掉（Tutor 泄题），或出题耗尽重试改用例题变形（兜底行） | 对应响应/消息里的 `degraded: true`；兜底行的 `output_summary` 是实际下发给学习者的兜底内容 |
+| `degraded` | 系统走了兜底：provider 不可用（缺 key、超时、故障、空回复），或模型回复被护栏换掉（Tutor 泄题），或出题耗尽重试改用例题变形、Tutor 故障换成兜底提示（这两条是兜底行） | 对应响应/消息里的 `degraded: true`；兜底行的 `output_summary` 是实际下发给学习者的兜底内容 |
 
 `outcome` 描述的是**学习者实际拿到的东西是怎么来的**：`ok` = 模型原话，`failed` = 这次尝试作废（会重试），`degraded` = 后端换上了兜底内容（兜底提示或例题变形）。因此 `degraded` 行与响应里的 `degraded: true` 一一对应；看轨迹时不必再从响应反推「学习者到底看到了模型还是兜底」。
 
@@ -224,10 +224,10 @@ curl -s -b /tmp/guide.txt 'http://127.0.0.1:8000/guide/trace?learner_id=<匿名 
 
 1. **起后端**：`cd backend && ./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000`；或仓库根目录 `./start-dev.sh` 一起起前后端。没配 `DEEPSEEK_API_KEY` 也能起，直接走降级路径（见下）。
 2. **造轨迹**：<http://localhost:5173> 上做一题（出题落一行）、答错让 Tutor 引导或主动追问一次（答疑落一行）。
-3. **看轨迹**：指导者端注册/登录 → 凭**邀请码**绑定该学习者 → 总览页的轨迹时间线（评委区，随 D3 交付；未落成前用下面 curl 直取 `/guide/trace`）。
+3. **看轨迹**：指导者端注册/登录 → 凭**邀请码**绑定该学习者 → 总览页的轨迹时间线（评委区）；要直取原始数据也有一旁路：下面 curl 打 `/guide/trace`。
 4. **要重来时**：见「重置两法」。
 5. **演示没有 key / 断网的降级**：见「无 key 切换命令」。
-6. **视频**：由用户本地录制（纯**无声**录屏，画面含后端终端或浏览器网络面板，按三观察点组织：可解释性证据、MAS 必要性话术收敛为「可解释性 + 工程兜底」、工程兜底不白屏）。本工单只交付这两段操作说明，**不含录屏文件**。
+6. **视频**：由使用者在本地录制（纯**无声**录屏，画面含后端终端或浏览器网络面板，按三观察点组织：可解释性证据、MAS 必要性话术收敛为「可解释性 + 工程兜底」、工程兜底不白屏）。本工单只交付这两段操作说明，**不含录屏文件**。
 
 ### 重置两法（复用现有机制，零新代码）
 
@@ -269,7 +269,7 @@ SQLite 十张表（`backend/app/db.py`）：
 
 ```bash
 cd backend
-./.venv/Scripts/python.exe -m pytest -q                       # 308 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
+./.venv/Scripts/python.exe -m pytest -q                       # 311 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
 ./.venv/Scripts/python.exe -m mypy --strict app tests
 ./.venv/Scripts/python.exe -m ruff check .
 ./.venv/Scripts/python.exe -m ruff format --check .
@@ -302,7 +302,7 @@ DEEPSEEK_API_KEY=sk-... ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream
 - **账号是轻量实现**：PBKDF2 迭代次数固定、无改密/找回、无 CSRF 令牌（靠 SameSite=Lax + 同源 JSON 请求），面向毕设演示而非公网生产；邀请码只回答「绑定谁」，不是第二重身份认证。
 - **邀请码只给已登录的学习者看**：设置页/账号页在会话成立后才展示；指导者输入错码回 404，不泄露该码对应谁。
 - **口径调整只对真实 provider 有意义**：提示词已要求按人教版术语（如「进位」「退位」「凑十法」）表述，实际效果需用真实 key 人工冒烟，自动化测试只验证提示结构与降级契约。
-- **轨迹只埋 provider 调用边界（+ 出题兜底行）**：出题与 Tutor 的每次 LLM 调用各记一行，出题降级时多一行 `provider=fallback`，不是全链路日志；埋点写失败吞掉只计数，极端并发下可能少一行——故完整率按评审前实测报，不假定 100%。不记 Token 用量（属 #8）。
+- **轨迹只埋 provider 调用边界（+ 出题与 Tutor 兜底行）**：出题与 Tutor 的每次 LLM 调用各记一行，出题降级、Tutor 故障换兜底时各多一行 `provider=fallback`，不是全链路日志；埋点写失败吞掉只计数，极端并发下可能少一行——故完整率按评审前实测报，不假定 100%。不记 Token 用量（属 #8）。
 - **`/guide/trace` 只回答「这次调用发生了什么」**：没有 trace JSON 导出、没有固定种子/预置画像、不做 UI 回放与快照、不做反事实对照——评审包 4 天内明确不做；要更强的可解释性证据须另行立项。
 
 ## 目录结构

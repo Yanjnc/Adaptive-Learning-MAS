@@ -141,13 +141,13 @@ Status: ready-for-agent
 17. **题目定位与并发语义（2.1 新增）**：提交答案与答疑都携带 `question_id`，不靠「当前题」这种隐式指向——因为提交会推进出题位，隐式指向必然答错题、讲错题。三条契约：提交的 ID 与当前出题位不符回 409（文案「这题已翻页」），不静默按新题判分；答疑按传入 ID 回查已生成的题，找不到回 404；不传 ID 视为「针对当前题」，保留旧调用方式的可用性。变式题按（**知识点**, **难度档**, 档内第几题）稳定落库并生成稳定 ID，于是取题与判分能对上，也不依赖内存会话。
 18. **流式答疑的客户端契约（2.1 新增）**：`delta` 只是增量文本，**唯一可信的最终结果在 `done.text`**。中途泄题或 provider 中途失败时，服务端把剩余内容换成兜底提示，此前发出去的 `delta` 必须由客户端整体丢弃——所以前端要先累积预览、收 `done` 再定稿。分片边界不保证落在标点上，客户端不得假设分片是完整句子或一次一个字。服务端在流完全结束前出错不能改响应码（头已发出），只能以 `done` 加 `degraded` 表达失败；因此「先降级、后报错」是唯一可能被学习者看到的失败形态，测试必须覆盖它。
 19. **解题步骤的公布口径（2.1 新增，实现见 #12）**：把「公布解题步骤」拆成两条互不冲突的规则——**答对即公布**完整步骤；**答错先引导**，只有学习者主动请求「看步骤」才公布。这样既保住 Tutor「引导优先、不直接给答案」的立题，又不必把讲解扣住不放：学习者是被引导着想出来，而不是被卡在门外。落地需要两件事：出题契约增加讲解字段（现只产出题面与答案）并过同一道校验门；Tutor 的引导与步骤公布在文案上分属两个入口，避免引导话术被步骤冲掉。**2.1 只定口径、不改代码**，实现见 #12。
-20. **agent 轨迹埋点契约（2.2 新增，实现见 #13）**：让「可解释性」有一行行可核对的记录——每次 LLM 调用在边界上记一行结构化轨迹（**trace v0**），落 `agent_traces`，经 `GET /guide/trace` 只读下发。**行由后端生成，前端零拼装、零补全**：轨迹是调用留下的痕迹，不是界面上另写的一段说明。**边界**到 provider 调用（出题、Tutor 非流式、Tutor 流式），**外加出题兜底那一行**：重试耗尽改用例题变形时补记 `provider=fallback`，否则时间线上只有一串失败、看不到「最后用了兜底」。除此之外不是全链路日志；Token 用量不记（属 #8 的 `llm_calls`）。
+20. **agent 轨迹埋点契约（2.2 新增，实现见 #13）**：让「可解释性」有一行行可核对的记录——每次 LLM 调用在边界上记一行结构化轨迹（**trace v0**），落 `agent_traces`，经 `GET /guide/trace` 只读下发。**行由后端生成，前端零拼装、零补全**：轨迹是调用留下的痕迹，不是界面上另写的一段说明。**边界**到 provider 调用（出题、Tutor 非流式、Tutor 流式），**外加两条兜底行**：出题重试耗尽改用例题变形时补记 `provider=fallback`；**Tutor 故障**（调用失败、空回复）换成兜底提示时同样补一行 `provider=fallback`，摘要是学习者看到的那条兜底提示——否则时间线上只有一串失败、看不到「最后用了兜底」。泄题护栏那行已记兜底提示，不重复记第二行。除此之外不是全链路日志；Token 用量不记（属 #8 的 `llm_calls`）。
 
-    **字段**（锁定 13 项，另加自增主键 `id`）：`ts`、`learner_id`、`agent`、`question_id`、`knowledge_point`、`difficulty`、`attempt`（重试序号 0 起，Tutor 固定 0）、`outcome`、`degraded_reason`、`provider`、`latency_ms`、`input_kind`、`output_summary`。
+    **字段**（锁定 13 项，另加自增主键 `id`）：`ts`、`learner_id`、`agent`、`question_id`、`knowledge_point`、`difficulty`、`attempt`（重试序号 0 起，出题兜底行接在最后一次尝试之后，Tutor 每次调用固定 0、故障兜底行为 1）、`outcome`、`degraded_reason`、`provider`、`latency_ms`、`input_kind`、`output_summary`。
 
     **三约束**：① `output_summary` 只由后端生成并截断（正文 120 字、原因 200 字），前端不参与、不补全；② `outcome=degraded` ⇒ `degraded_reason` 必填；③ `agent` 用字符串而非库枚举（v0 只有 `question_gen` / `tutor`；4 个月后加 `mastery_analysis` / `path_planning` 不改表）。
 
-    **outcome 三语义**：`ok` = provider 产出可用结果、学习者看到的就是模型原话；`failed` = 有输出但被校验门或解析拒绝（该次尝试失败、会重试，仍可回 200）；`degraded` = 系统换上了兜底内容——provider 不可用（缺 key、超时、故障、空回复）、模型回复被泄题护栏换掉、或出题耗尽重试用例题变形（兜底行），三者都与响应里的 `degraded: true` 一一对应，`output_summary` 落实际下发的兜底内容。
+    **outcome 三语义**：`ok` = provider 产出可用结果、学习者看到的就是模型原话；`failed` = 有输出但被校验门或解析拒绝（该次尝试失败、会重试，仍可回 200）；`degraded` = 系统换上了兜底内容——provider 不可用（缺 key、超时、故障、空回复）、模型回复被泄题护栏换掉、或出题耗尽重试用例题变形 / Tutor 故障换兜底提示（两条兜底行），三者都与响应里的 `degraded: true` 一一对应，`output_summary` 落实际下发的兜底内容。
 
     **`GET /guide/trace` 口径**：新行在前（按 `id` 倒序，`ts` 同序；`provider` 取值 `deepseek` / `missing_key` / `fallback`，测试假实现为 `scripted`），`limit` 默认 50、上限 500，`?learner_id=` 可选、只能看**已绑定**的学习者（未绑定回 404，与进度端点同一口径）。鉴权**复用 `require_guide` 的 `guide_session` Cookie**（无凭证 401），此前的 `X-Guide-Token` 头部方案作废；2026-12-09 curl 实测：无凭证 401 / 注册登录后 200 / `?learner_id=` 未绑定 404 / 绑定后 200。
 
