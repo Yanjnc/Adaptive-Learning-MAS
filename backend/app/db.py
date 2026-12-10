@@ -243,6 +243,94 @@ def ensure_schema() -> None:
         # 变式题审核（#8 A）：给已生成的题加审核状态。待审核照常出给学习者，
         # 只有 blocked 不再出——新库否则永远无题可做。
         _add_review_columns_to_generated_questions(connection)
+        # 教材语料与图谱构建（#8 B）：上传原文、AI 草案、审核后的片段与映射，
+        # 以及只登记、待补题的新知识点与只加边的图谱扩展。不使用向量库：
+        # 片段按「知识点 → 片段」的映射表查取（spec 实现决策 10）。
+        _create_corpus_tables(connection)
+
+
+def _create_corpus_tables(connection: sqlite3.Connection) -> None:
+    """#8 B 的六张表：上传、草案、片段、映射、新知识点、额外先修边。
+
+    两张「扩展」表都只登记、不进学习循环：``extra_knowledge_points`` 的新知识点
+    没有例题与三档练习题，图谱校验不认；``extra_graph_edges`` 只添加基线图谱
+    两端都存在的边（见 content.py），图谱扩展只加边，不加没有练习题的点。
+    """
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS corpus_uploads (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            guide_id INTEGER NOT NULL,
+            filename TEXT NOT NULL,
+            raw_text TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_corpus_uploads_guide ON corpus_uploads (guide_id, id)"
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS corpus_drafts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            upload_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            reviewed_at TEXT
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_corpus_drafts_upload ON corpus_drafts (upload_id, id)"
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS corpus_fragments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            upload_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            text TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS knowledge_fragment_links (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            knowledge_point_id TEXT NOT NULL,
+            fragment_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (knowledge_point_id, fragment_id)
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_knowledge_fragment_links_point "
+        "ON knowledge_fragment_links (knowledge_point_id)"
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS extra_knowledge_points (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS extra_graph_edges (
+            source TEXT NOT NULL,
+            target TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (source, target)
+        )
+        """
+    )
 
 
 def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:

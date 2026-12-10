@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from app import system_log
 from app.agent_traces import TraceContext, record_outcome
 from app.config import AppConfig, load_config
+from app.content import load_knowledge_graph
 from app.difficulty import practice_slot
 from app.generated import (
     GeneratedQuestion,
@@ -127,6 +128,32 @@ class Coordinator:
     def __init__(self, graph: KnowledgeGraph, provider: LLMProvider) -> None:
         self._graph = graph
         self._provider = provider
+        self._points = {point.id: point for point in graph.knowledge_points}
+
+    @property
+    def provider(self) -> LLMProvider:
+        """装配好的 provider（含记账包装）；教材草案（#8 B）复用同一套调用口径。"""
+        return self._provider
+
+    def reload_graph(self) -> None:
+        """重新加载图谱并重建节点索引，让新接受的先修边立即生效（#8 B）。
+
+        合并或校验失败只记一行日志并保留旧图：指导者刚接受一条边，不该因此
+        让正在答题的学习者收到 500。``content.load_knowledge_graph`` 每次重读，
+        这里重建的是协调者手里的快照。
+        """
+        try:
+            graph = load_knowledge_graph()
+        except Exception as exc:  # 读文件/解析/校验失败都不换图，只留痕
+            system_log.log_event(
+                "warning",
+                "graph_reload_failed",
+                "图谱重载失败，保留旧图继续运行",
+                detail=f"{type(exc).__name__}: {exc}"[:500],
+                source="coordinator",
+            )
+            return
+        self._graph = graph
         self._points = {point.id: point for point in graph.knowledge_points}
 
     def current_point(self, learner_id: str) -> KnowledgePointNode:
