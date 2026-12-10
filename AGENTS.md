@@ -87,6 +87,15 @@ interruption recovery — follows `docs/agents/cross-agent-parallel.md`.
 - **Never edit `.scratch/`** or create new local tickets there. Spec changes get new issues.
 - **Never write `main`** unless you are the named integrator.
 - **Never switch branches** under an active checkout instead of using a worktree.
+- **Never commit or merge in a checkout you do not exclusively own.** The primary
+  checkout (`D:/projects/adaptive-math-tutor`) is shared, and its `main` is the only
+  copy of the integration branch: another tool can switch its HEAD between two of your
+  commands, and your commit then lands on *their* branch, on the wrong base. Before any
+  commit or merge, print `git rev-parse --abbrev-ref HEAD` and confirm it is the branch
+  you expect; create a worktree for your own work and leave the primary checkout to the
+  integrator. `git worktree add <path> main` fails while `main` is checked out in the
+  primary checkout — that refusal is the signal to do your work in a detached worktree
+  (`git worktree add --detach <path> main`) instead of borrowing the shared one.
 
 ## Agent skills
 
