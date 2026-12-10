@@ -13,7 +13,7 @@ This file helps Claude Code understand the project structure and conventions.
 
 ## Branches
 
-`main` carries the spec and docs; the delivered demo-scope code lives on `integration/adaptive-math-tutor`. Check the branch of the checkout you are working in before assuming a file exists.
+`main` is the only active branch: it carries both the spec/docs and the delivered code. `integration/adaptive-math-tutor` was merged back into `main` in `02478fe`; the historical `t*` and `integration/*` branches are all merged and are kept locally for reference only. Do not assume code lives on another branch. If you need an isolated checkout, create a fresh per-ticket worktree and remove it once the ticket is merged and closed.
 
 ## Project Structure
 
@@ -132,13 +132,16 @@ The `.vscode/` directory contains:
 3. **Work in the worktree** (never switch branches in main checkout)
 4. **Run quality gates** before committing
 5. **Close issue** with dated comment recording branch, commits, verification
+6. **Remove the worktree** after merge and closure: `git worktree remove <path>` (stale merged worktrees are the main source of conflicting agent state)
+
+Parallel work across agent tools — claiming, `wip(#N)` checkpoints, serial integration, interruption recovery — follows `docs/agents/cross-agent-parallel.md`.
 
 ## Conventions
 
-- **Branch naming**: `feature/<issue-number>-<slug>` or `fix/<issue-number>-<slug>`
+- **Branch naming**: `t<issue-number>-<slug>` (historical branches also use `t0<number>-<slug>`), e.g. `t10-question-id`
 - **Commit messages**: Conventional commits (`feat:`, `fix:`, `refactor:`, etc.)
 - **Scope prefixes**: 【演示范围】 (demo scope) or 【完整范围】 (full scope) in issue titles
-- **Dependencies**: List in issue body as "依赖：#<number>"
+- **Dependencies**: `## Blocked by` section in the issue body — see `docs/agents/issue-tracker.md`
 - **Domain terms**: follow `GLOSSARY.md`; use 演示范围/完整范围 rather than MVP/full product
 
 ## Important Notes
