@@ -12,6 +12,9 @@ dependencies = [
     # DeepSeek provider 自己就要发 HTTP 请求（complete 与 stream），运行期必需；
     # 之前只挂在 dev 里，`pip install .` 之后一导入 provider 就会 ImportError。
     "httpx2",
+    # 教材语料构建（#8 B）要读指导者上传的 PDF 课表/教材：pypdf 逐页抽文本，
+    # 扫描件与加密 PDF 抽不出文本时由 corpus 报「请换文字版」。
+    "pypdf>=5",
     "uvicorn[standard]>=0.55",
 ]
 
