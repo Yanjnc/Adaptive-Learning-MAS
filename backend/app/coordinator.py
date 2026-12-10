@@ -12,6 +12,7 @@ import time
 from collections.abc import Generator
 from dataclasses import dataclass
 
+from app import system_log
 from app.agent_traces import TraceContext, record_outcome
 from app.config import load_config
 from app.difficulty import practice_slot
@@ -197,6 +198,17 @@ class Coordinator:
                 output_summary=draft.stem,
             )
             source = "fallback"
+            # 系统日志（#8 D）：降级不只是轨迹上的一行，也要进指导者能筛的那张表。
+            # 机制层面的 provider 失败已由 MeteredProvider 记 provider_error，这里
+            # 记的是业务后果——「学习者拿到的题来自例题变形」，两者互补不重复。
+            system_log.log_event(
+                "warning",
+                "question_degraded",
+                f"出题重试耗尽，改用例题变形：{point.name}"
+                f"（{difficulty.value} 档第 {slot + 1} 题）",
+                detail=str(exc),
+                source="coordinator",
+            )
 
         return save_generated(
             GeneratedQuestion(
