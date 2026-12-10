@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from dataclasses import dataclass
 
+from app.agent_traces import TraceContext
 from app.config import load_config
 from app.difficulty import practice_slot
 from app.generated import (
@@ -26,7 +27,7 @@ from app.graph import (
     knowledge_point_order,
     select_knowledge_point,
 )
-from app.mastery import MasteryProfile, analyse
+from app.mastery import MasteryProfile, RecentAttempt, analyse
 from app.models import Difficulty, KnowledgePoint, Question
 from app.providers import LLMProvider
 from app.question_fallback import fallback_draft
@@ -58,10 +59,17 @@ class UnknownQuestion(Exception):
 
 @dataclass(frozen=True)
 class PointMastery:
-    """单个知识点的掌握度；None 表示还没练过、没有估计。"""
+    """单个知识点的掌握度与它的口径：None 表示还没练过、没有估计。
+
+    ``sample_sufficient`` 说明这份估计是不是真估计（已练满窗口）；不足时
+    ``mastery`` 只是中性先验。``recent_attempts`` 是窗口里那几题，逐条对错
+    给掌握度面板展示（#13）——前端不再自己写死「阈值 0.8 / 窗口 3」。
+    """
 
     knowledge_point: KnowledgePoint
     mastery: float | None
+    sample_sufficient: bool
+    recent_attempts: list[RecentAttempt]
 
 
 @dataclass(frozen=True)
@@ -109,7 +117,18 @@ class Coordinator:
         generated = get_generated(located.point.id, slot.difficulty, slot.served)
         if generated is None:
             generated = self._generate_and_store(
-                located.point, slot.difficulty, slot.served, config.question_generation_attempts
+                located.point,
+                slot.difficulty,
+                slot.served,
+                config.question_generation_attempts,
+                trace=TraceContext(
+                    agent="question_gen",
+                    learner_id=learner_id,
+                    question_id=generated_question_id(located.point.id, slot.difficulty, slot.served),
+                    knowledge_point=located.point.id,
+                    difficulty=slot.difficulty.value,
+                    input_kind="question_generation",
+                ),
             )
         return Question(
             id=generated.id,
@@ -126,16 +145,20 @@ class Coordinator:
         difficulty: Difficulty,
         slot: int,
         max_attempts: int,
+        trace: TraceContext | None = None,
     ) -> GeneratedQuestion:
         """生成一道通过校验的变式题并落库；LLM 耗尽重试时降级为例题变形。
 
         降级题同样过校验门、同样落库：出题位此后复用这一道，判分不会错位。
         不事后用 LLM 题覆盖已缓存的降级题——取题与提交之间题面变了会判分错位；
         出题位随作答推进，下一个位会重新尝试 LLM，所以降级是逐位、可自愈的。
+
+        ``trace`` 由协调者构造（只有它同时知道学习者与出题位），交给出题智能体
+        在 provider 调用边界记轨迹；降级本身（fallback_draft）的埋点在 D2 补。
         """
         generator = QuestionGenerator(self._provider, max_attempts=max_attempts)
         try:
-            draft = generator.generate(point, difficulty)
+            draft = generator.generate(point, difficulty, trace=trace)
             source = "llm"
         except QuestionGenerationError:
             draft = fallback_draft(point, difficulty, slot)
@@ -196,7 +219,20 @@ class Coordinator:
             self._save_learner_message(learner_id, point, question, text)
 
         try:
-            reply = Tutor(self._provider).reply(point, question, history, text)
+            reply = Tutor(self._provider).reply(
+                point,
+                question,
+                history,
+                text,
+                trace=TraceContext(
+                    agent="tutor",
+                    learner_id=learner_id,
+                    question_id=question.id,
+                    knowledge_point=point.id,
+                    difficulty=question.difficulty.value,
+                    input_kind="tutor_reply",
+                ),
+            )
         except TutorError:
             reply_text, degraded = fallback_hint(point.example.stem, question.stem), True
         else:
@@ -249,7 +285,20 @@ class Coordinator:
         chunks: list[str] = []
         degraded = False
         try:
-            for chunk in Tutor(self._provider).stream(point, question, history, text):
+            for chunk in Tutor(self._provider).stream(
+                point,
+                question,
+                history,
+                text,
+                trace=TraceContext(
+                    agent="tutor",
+                    learner_id=learner_id,
+                    question_id=question.id,
+                    knowledge_point=point.id,
+                    difficulty=question.difficulty.value,
+                    input_kind="tutor_stream",
+                ),
+            ):
                 chunks.append(chunk)
                 yield chunk
         except (TutorError, TutorLeak):
@@ -339,8 +388,10 @@ class Coordinator:
     def progress(self, learner_id: str) -> LearningProgress:
         """诊断→规划，汇报学习者当前在图谱上的位置与各知识点掌握度。"""
         located = self._locate(learner_id)
-        threshold = load_config().mastery_threshold
-        mastered = sum(1 for estimate in located.profile.mastery.values() if estimate >= threshold)
+        config = load_config()
+        mastered = sum(
+            1 for estimate in located.profile.mastery.values() if estimate >= config.mastery_threshold
+        )
         return LearningProgress(
             knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),
             mastered_points=mastered,
@@ -350,6 +401,10 @@ class Coordinator:
                 PointMastery(
                     knowledge_point=KnowledgePoint(id=known.id, name=known.name),
                     mastery=located.profile.displayed_mastery(known.id),
+                    sample_sufficient=located.profile.enough_evidence[known.id],
+                    recent_attempts=located.profile.recent_attempts(
+                        known.id, config.mastery_window_size
+                    ),
                 )
                 for known in self._graph.knowledge_points
             ],

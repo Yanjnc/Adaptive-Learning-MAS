@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 
-import { fetchProgress, MASTERY_THRESHOLD, masteryPercent, type Progress } from '../api'
+import { fetchProgress, masteryPercent, type Progress } from '../api'
 import { getLearnerId } from '../learner'
 
 const learnerId = getLearnerId()
@@ -20,7 +20,10 @@ onMounted(async () => {
 const headerLine = computed(() => {
   if (progress.value === null) return ''
   const p = progress.value
-  return `已掌握 ${p.mastered_points} / ${p.total_points} 个知识点 · 正在学：${p.knowledge_point.name} · 达标线 ${masteryPercent(MASTERY_THRESHOLD)}%`
+  // 达标线权威值在后端 config，随每条掌握度下发（#13）：全图共用一份，取第一条。
+  const threshold = p.mastery[0]?.threshold
+  const suffix = threshold === undefined ? '' : ` · 达标线 ${masteryPercent(threshold)}%`
+  return `已掌握 ${p.mastered_points} / ${p.total_points} 个知识点 · 正在学：${p.knowledge_point.name}${suffix}`
 })
 </script>
 
@@ -56,7 +59,7 @@ const headerLine = computed(() => {
         <span class="bl">{{ entry.knowledge_point.name }}</span>
         <div v-if="entry.mastery !== null" class="bar">
           <i :style="{ width: masteryPercent(entry.mastery) + '%' }"></i>
-          <span class="mark"></span>
+          <span class="mark" :style="{ left: entry.threshold * 100 + '%' }"></span>
         </div>
         <div v-else class="bar empty"></div>
         <span class="bv">{{ entry.mastery !== null ? masteryPercent(entry.mastery) + '%' : '—' }}</span>

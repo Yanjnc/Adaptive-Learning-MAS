@@ -109,8 +109,8 @@ code { font-family: ui-monospace, monospace; font-size: 0.9em; }
 /* —— 掌握度条形 —— */
 .bar { height: 0.5rem; background: var(--line); border-radius: 0.25rem; position: relative; flex: 1; min-width: 5rem; }
 .bar > i { position: absolute; inset: 0 auto 0 0; background: var(--text); border-radius: 0.25rem; transition: width 0.2s; }
-/* 达标线竖线：80% 与 src/api.ts 的 MASTERY_THRESHOLD 同源（权威值在后端 config.json） */
-.bar > .mark { position: absolute; left: 80%; top: -0.1875rem; bottom: -0.1875rem; width: 2px; background: var(--text3); }
+/* 达标线竖线：left 由各视图按条目下发的 threshold 内联绑定（#13 D1），这里只管竖线的形状 */
+.bar > .mark { position: absolute; top: -0.1875rem; bottom: -0.1875rem; width: 2px; background: var(--text3); }
 
 /* —— 文字层级 —— */
 .kid { font-size: var(--kid); }

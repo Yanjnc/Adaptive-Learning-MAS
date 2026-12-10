@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 
-import { MASTERY_THRESHOLD, masteryPercent, type Progress } from './api'
+import { masteryPercent, type Progress } from './api'
 import {
   AuthError,
   bindLearner,
@@ -195,7 +195,7 @@ onMounted(() => {
                 <span class="name">{{ item.knowledge_point.name }}</span>
                 <span class="bar">
                   <i :style="{ width: `${item.mastery === null ? 0 : masteryPercent(item.mastery)}%` }"></i>
-                  <span class="mark" :style="{ left: `${MASTERY_THRESHOLD * 100}%` }"></span>
+                  <span class="mark" :style="{ left: `${item.threshold * 100}%` }"></span>
                 </span>
                 <span class="tiny">{{ item.mastery === null ? '未练' : `${masteryPercent(item.mastery)}%` }}</span>
               </div>

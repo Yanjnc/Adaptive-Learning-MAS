@@ -31,6 +31,11 @@ class _MissingKeyProvider(LLMProvider):
     def complete(self, request: LLMRequest) -> str:
         raise LLMProviderError("未配置 DEEPSEEK_API_KEY")
 
+    @property
+    def provider_name(self) -> str:
+        """轨迹埋点的 provider 字段（#13）：缺 key 的降级行如实标 missing_key。"""
+        return "missing_key"
+
 
 def create_app(provider: LLMProvider | None = None) -> FastAPI:
     """装配应用；测试可注入假 provider，不注入时用生产 provider。"""

@@ -8,10 +8,27 @@ export interface KnowledgePoint {
   name: string
 }
 
+export interface RecentAttempt {
+  /** 这一次作答的题（变式题 ID）。 */
+  question_id: string
+  correct: boolean
+  ts: string
+}
+
 export interface MasteryEntry {
   knowledge_point: KnowledgePoint
   /** 0–1 的滑动窗口正确率；null 表示还没练过、没有估计。 */
   mastery: number | null
+  /** 中性先验：没练过或没练满窗口时的起步估计（权威值在后端 config，随行下发）。 */
+  prior: number
+  /** 掌握度达标线：权威值在后端 config，随行下发，前端不写死。 */
+  threshold: number
+  /** 滑动窗口 N：估计只看最近 N 题。 */
+  window_size: number
+  /** 该点已答题数是否已达窗口 N；不足时 mastery 只是先验。 */
+  sample_sufficient: boolean
+  /** 窗口内的最近作答，旧→新，逐条对错。 */
+  recent_attempts: RecentAttempt[]
 }
 
 export interface Progress {
@@ -21,9 +38,6 @@ export interface Progress {
   completed: boolean
   mastery: MasteryEntry[]
 }
-
-/** 掌握度达标线：权威值在后端 config.json（0.8）；API 未暴露该字段，前端取同值，改配置时两处一起动。 */
-export const MASTERY_THRESHOLD = 0.8
 
 export async function fetchProgress(learnerId: string): Promise<Progress> {
   const response = await fetch('/api/progress', {

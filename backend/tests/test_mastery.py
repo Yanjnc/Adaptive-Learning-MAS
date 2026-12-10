@@ -140,3 +140,53 @@ def test_mastery_is_persisted_and_seen_after_reopen(
     with TestClient(create_app(provider=provider)) as reopened:
         returned = Learner(reopened, provider)
         assert returned.mastery(LEARNER_A_HEADERS)["add-within-10"] == 1.0
+
+
+def test_progress_exposes_the_estimation_terms(learner: Learner) -> None:
+    """掌握度口径随行下发（#13 D1）：先验、阈值、窗口、逐条作答，前端不再写死。
+
+    没练过时 mastery 就是先验，sample_sufficient=False；练满窗口后掌握度换成
+    窗口正确率，recent_attempts 逐条给出（题目 ID、对错、时间，旧→新）。
+    """
+    entry = learner.progress(LEARNER_A_HEADERS)["mastery"][0]  # add-within-10，还没练过
+    assert entry["mastery"] is None  # 没练过没有估计：不冒充先验
+    assert entry["prior"] == 0.5
+    assert entry["threshold"] == 0.8
+    assert entry["window_size"] == 3
+    assert entry["sample_sufficient"] is False
+    assert entry["recent_attempts"] == []
+
+    learner.answer_correctly(LEARNER_A_HEADERS)
+
+    entry = learner.progress(LEARNER_A_HEADERS)["mastery"][0]
+    assert entry["mastery"] == entry["prior"] == 0.5  # 窗口没练满：按中性先验估计
+    assert entry["sample_sufficient"] is False
+    assert [attempt["correct"] for attempt in entry["recent_attempts"]] == [True]  # 旧→新
+
+    learner.answer_correctly(LEARNER_A_HEADERS)
+    learner.answer_wrongly(LEARNER_A_HEADERS)
+
+    entry = learner.progress(LEARNER_A_HEADERS)["mastery"][0]
+    assert entry["mastery"] == pytest.approx(2 / 3)  # 练满窗口，不再是先验
+    assert entry["sample_sufficient"] is True
+    attempts = entry["recent_attempts"]
+    assert [attempt["question_id"] for attempt in attempts] == [
+        "gen:add-within-10:medium:0",
+        "gen:add-within-10:medium:1",
+        # 连对两题升档：第三题出现在 high 档的出题位 0。
+        "gen:add-within-10:high:0",
+    ]
+    assert [attempt["correct"] for attempt in attempts] == [True, True, False]  # 旧→新
+    assert all(attempt["ts"] for attempt in attempts)
+
+
+def test_recent_attempts_slide_with_the_window(learner: Learner) -> None:
+    """recent_attempts 与滑动窗口同步：第四题进来，最早一题被挤出。"""
+    learner.answer_correctly(LEARNER_A_HEADERS)
+    learner.answer_correctly(LEARNER_A_HEADERS)
+    learner.answer_wrongly(LEARNER_A_HEADERS)
+    learner.answer_correctly(LEARNER_A_HEADERS)
+
+    attempts = learner.progress(LEARNER_A_HEADERS)["mastery"][0]["recent_attempts"]
+
+    assert [attempt["correct"] for attempt in attempts] == [True, False, True]

@@ -18,6 +18,15 @@ from app.sliding_window import sliding_window_mastery
 
 
 @dataclass(frozen=True)
+class RecentAttempt:
+    """滑动窗口里的一次作答：题目 ID、对错与时间，给掌握度面板逐条展示（#13）。"""
+
+    question_id: str
+    correct: bool
+    ts: str
+
+
+@dataclass(frozen=True)
 class MasteryProfile:
     """学情分析的输出：诊断阶段得出的各知识点掌握度。"""
 
@@ -27,6 +36,9 @@ class MasteryProfile:
     mastery: dict[str, float]
     """每个知识点 → 掌握度估计（0–1）：练满滑动窗口用正确率，否则用中性先验。"""
 
+    enough_evidence: dict[str, bool]
+    """每个知识点是否已练满窗口（该点已答题数 ≥ N）：区分「真估计」与「先验」。"""
+
     def answers_for(self, point_id: str) -> list[AnswerRecord]:
         """某知识点的答题记录，按作答先后；没练过就是空列表。"""
         return self.answers.get(point_id, [])
@@ -34,6 +46,13 @@ class MasteryProfile:
     def displayed_mastery(self, point_id: str) -> float | None:
         """进度视图用：没练过的知识点没有估计，返回 None；其余与选点用的估计一致。"""
         return self.mastery[point_id] if self.answers_for(point_id) else None
+
+    def recent_attempts(self, point_id: str, window_size: int) -> list[RecentAttempt]:
+        """滑动窗口里的最近作答，旧→新：与掌握度估计同一批事实，逐条展示用（#13）。"""
+        return [
+            RecentAttempt(question_id=record.question_id, correct=record.correct, ts=record.answered_at)
+            for record in self.answers_for(point_id)[-window_size:]
+        ]
 
 
 def analyse(
@@ -49,13 +68,15 @@ def analyse(
         answers.setdefault(record.knowledge_point.id, []).append(record)
 
     mastery: dict[str, float] = {}
+    enough_evidence: dict[str, bool] = {}
     for point_id in knowledge_point_ids:
         point_answers = answers.get(point_id, [])
+        enough = len(point_answers) >= config.mastery_window_size
+        enough_evidence[point_id] = enough
         window = sliding_window_mastery(
             [record.correct for record in point_answers], config.mastery_window_size
         )
-        enough_evidence = len(point_answers) >= config.mastery_window_size
         mastery[point_id] = (
-            window if enough_evidence and window is not None else config.neutral_prior_mastery
+            window if enough and window is not None else config.neutral_prior_mastery
         )
-    return MasteryProfile(answers=answers, mastery=mastery)
+    return MasteryProfile(answers=answers, mastery=mastery, enough_evidence=enough_evidence)

@@ -116,6 +116,39 @@ def record_trace(trace: AgentTrace) -> None:
         logger.warning("agent_traces 写入失败（吞掉，不阻断答题）：累计 %d 次", write_failures)
 
 
+def record_outcome(
+    context: TraceContext | None,
+    *,
+    attempt: int,
+    started: float,
+    provider: str,
+    outcome: str,
+    degraded_reason: str | None,
+    output_summary: str,
+) -> None:
+    """provider 调用边界的统一记账：一次调用（返回或抛错处）记一行。
+
+    ``context`` 为 None 表示这次调用没接埋点（单测直调智能体的老路径），
+    安静跳过；否则按 outcome 语义记账——ok = 产出可用结果；failed = 产出被
+    校验门拒绝（degraded_reason 如实记拒绝原因）；degraded = provider 不可用
+    （缺 key、故障、空回复），degraded_reason 必填（契约约束）。
+    """
+    if context is None:
+        return
+    record_trace(
+        AgentTrace(
+            ts=now_iso(),
+            context=context,
+            attempt=attempt,
+            outcome=outcome,
+            degraded_reason=degraded_reason,
+            provider=provider,
+            latency_ms=elapsed_ms(started),
+            output_summary=output_summary,
+        )
+    )
+
+
 def traces_for(limit: int, learner_id: str | None = None) -> list[AgentTrace]:
     """读轨迹：按落库顺序倒序（新在前），可按学习者过滤；供 /guide/trace。"""
     query = "SELECT * FROM agent_traces"

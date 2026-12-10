@@ -9,8 +9,10 @@ LLM 输出不可信，所以每次生成都要重算题面、核对数值范围�
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 
+from app.agent_traces import TraceContext, record_outcome
 from app.graph import KnowledgePointNode
 from app.models import Difficulty
 from app.providers import LLMOutputError, LLMProvider, LLMProviderError, LLMRequest
@@ -43,20 +45,52 @@ class QuestionGenerator:
         self._provider = provider
         self._max_attempts = max_attempts
 
-    def generate(self, point: KnowledgePointNode, difficulty: Difficulty) -> QuestionDraft:
-        """生成并校验一道题；每次尝试都重新调用 provider。"""
+    def generate(
+        self, point: KnowledgePointNode, difficulty: Difficulty, *, trace: TraceContext | None = None
+    ) -> QuestionDraft:
+        """生成并校验一道题；每次尝试都重新调用 provider。
+
+        ``trace`` 接了埋点（#13 D1 主路径）时，每次 provider 调用的返回/抛错处
+        各记一行轨迹：attempt 从 0 起数，产出被校验门拒绝记 failed（摘要存被
+        拒的原文），provider 不可用记 degraded，可用记 ok。
+        """
         request = build_request(point, difficulty)
         band = point.difficulty_bands[difficulty]
         last_error = "未尝试"
 
-        for _ in range(self._max_attempts):
+        for attempt in range(self._max_attempts):
+            started = time.perf_counter()
             try:
                 raw = self._provider.complete(request)
                 draft = _parse_draft(raw)
                 validate_question(draft.stem, draft.answer, band)
-                return draft
-            except (LLMProviderError, QuestionInvalid) as exc:
+            except LLMOutputError as exc:
+                record_outcome(
+                    trace, attempt=attempt, started=started, provider=self._provider.provider_name,
+                    outcome="failed", degraded_reason=str(exc), output_summary=raw,
+                )
                 last_error = str(exc)
+                continue
+            except QuestionInvalid as exc:
+                record_outcome(
+                    trace, attempt=attempt, started=started, provider=self._provider.provider_name,
+                    outcome="failed", degraded_reason=str(exc), output_summary=raw,
+                )
+                last_error = str(exc)
+                continue
+            except LLMProviderError as exc:
+                record_outcome(
+                    trace, attempt=attempt, started=started, provider=self._provider.provider_name,
+                    outcome="degraded", degraded_reason=str(exc), output_summary="",
+                )
+                last_error = str(exc)
+                continue
+
+            record_outcome(
+                trace, attempt=attempt, started=started, provider=self._provider.provider_name,
+                outcome="ok", degraded_reason=None, output_summary=draft.stem,
+            )
+            return draft
 
         raise QuestionGenerationError(f"连续 {self._max_attempts} 次出题失败：{last_error}")
 

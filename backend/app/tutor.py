@@ -12,9 +12,11 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
+from app.agent_traces import TraceContext, record_outcome
 from app.graph import KnowledgePointNode
 from app.models import Question
 from app.providers import LLMProvider, LLMProviderError, LLMRequest
@@ -63,23 +65,41 @@ class Tutor:
         question: Question,
         history: Sequence[TutorMessage],
         message: str | None,
+        trace: TraceContext | None = None,
     ) -> TutorReply:
         """给出引导回复；provider 只调用一次（生产 provider 自己包了重试）。
 
         失败或回复无用抛 ``TutorError``；回复明确泄题时换成内置兜底提示。
         泄题走 ``degraded=True``：学习者看到的不是模型原话，值得如实标注。
+
+        ``trace`` 接了埋点（#13 D1 主路径）时，provider 调用的返回/抛错处记
+        一行轨迹（attempt=0）：故障与空回复记 degraded，可用记 ok；泄题护栏
+        命中属 Tutor 兜底路径，其埋点随 D2 的降级路径埋点一起补。
         """
         request = build_request(point, question, history, message)
+        started = time.perf_counter()
         try:
             raw = self._provider.complete(request)
         except LLMProviderError as exc:
+            record_outcome(
+                trace, attempt=0, started=started, provider=self._provider.provider_name,
+                outcome="degraded", degraded_reason=str(exc), output_summary="",
+            )
             raise TutorError(f"答疑调用失败: {exc}") from exc
 
         text = raw.strip()
         if not text:
+            record_outcome(
+                trace, attempt=0, started=started, provider=self._provider.provider_name,
+                outcome="degraded", degraded_reason="答疑回复为空", output_summary="",
+            )
             raise TutorError("答疑回复为空")
         if reveals_answer(text, question.answer):
             return TutorReply(text=fallback_hint(point.example.stem, question.stem), degraded=True)
+        record_outcome(
+            trace, attempt=0, started=started, provider=self._provider.provider_name,
+            outcome="ok", degraded_reason=None, output_summary=text,
+        )
         return TutorReply(text=text, degraded=False)
 
     def stream(
@@ -88,6 +108,7 @@ class Tutor:
         question: Question,
         history: Sequence[TutorMessage],
         message: str | None,
+        trace: TraceContext | None = None,
     ) -> Iterator[str]:
         """流式给出引导回复：逐片产出，泄题护栏逐片复查（#4）。
 
@@ -100,10 +121,15 @@ class Tutor:
         数字虽不完整，误导已经发生。压住的内容最后仍要过同一道判据。
 
         provider 故障抛 ``TutorError``；一片内容都没有同样算失败。
+
+        ``trace`` 接了埋点（#13 D1 主路径）时，provider 流的收尾/抛错处记一
+        行轨迹（attempt=0，时长从取流开始算到收尾）：故障与空回复记 degraded，
+        完整收下记 ok；泄题护栏命中属兜底路径，埋点随 D2 一起补。
         """
         request = build_request(point, question, history, message)
         seen = ""
         pending = ""
+        started = time.perf_counter()
         try:
             for chunk in self._provider.stream(request):
                 if not chunk:
@@ -121,13 +147,25 @@ class Tutor:
                     yield pending[: len(pending) - hold]
                     pending = pending[len(pending) - hold :]
         except LLMProviderError as exc:
+            record_outcome(
+                trace, attempt=0, started=started, provider=self._provider.provider_name,
+                outcome="degraded", degraded_reason=str(exc), output_summary="",
+            )
             raise TutorError(f"答疑调用失败: {exc}") from exc
 
         if not seen.strip():
+            record_outcome(
+                trace, attempt=0, started=started, provider=self._provider.provider_name,
+                outcome="degraded", degraded_reason="答疑回复为空", output_summary="",
+            )
             raise TutorError("答疑回复为空")
         # 收尾：被压住的那截已经过 ``seen`` 的判定，照常发出去。
         if pending:
             yield pending
+        record_outcome(
+            trace, attempt=0, started=started, provider=self._provider.provider_name,
+            outcome="ok", degraded_reason=None, output_summary=seen,
+        )
 
 
 def fallback_hint(example_stem: str, question_stem: str) -> str:
