@@ -57,11 +57,13 @@ def ensure_schema() -> None:
                 slot INTEGER NOT NULL,
                 stem TEXT NOT NULL,
                 answer INTEGER NOT NULL,
+                solution TEXT NOT NULL DEFAULT '',
                 source TEXT NOT NULL,
                 UNIQUE (knowledge_point_id, difficulty, slot)
             )
             """
         )
+        _add_solution_column_to_old_table(connection)
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS tutor_messages (
@@ -185,4 +187,20 @@ def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:
         connection.execute(
             "ALTER TABLE answer_records ADD COLUMN difficulty TEXT NOT NULL "
             f"DEFAULT '{Difficulty.MEDIUM.value}'"
+        )
+
+
+def _add_solution_column_to_old_table(connection: sqlite3.Connection) -> None:
+    """#12 之前的库没有解题步骤列：补一列，旧缓存题保持可读。
+
+    SQLite 的 ``ALTER TABLE ADD COLUMN`` 若声明 NOT NULL 就必须给字面量默认值，
+    所以用 ``DEFAULT ''``。它表示「这道旧缓存题没有存步骤」——只有当年那些
+    没有解题字段时生成的题会是空串，新落库的题一律写入非空步骤；读取侧把
+    空串当作「没有可公布的步骤」，不假装有一份空讲解。这个默认只服务升级，
+    不参与新题的业务语义。
+    """
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(generated_questions)")}
+    if "solution" not in columns:
+        connection.execute(
+            "ALTER TABLE generated_questions ADD COLUMN solution TEXT NOT NULL DEFAULT ''"
         )

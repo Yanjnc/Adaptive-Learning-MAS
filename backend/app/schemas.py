@@ -131,9 +131,20 @@ class AnswerIn(BaseModel):
 
 
 class FeedbackOut(BaseModel):
-    """对错反馈。答错不公布答案：引导交给后续工单的 Tutor。"""
+    """对错反馈：答对即附完整解题步骤，答错不给（spec 实现决策 19）。
+
+    答错时 ``solution`` 为 None，序列化时整字段省略：判分响应里不出现答案与
+    步骤，学习者点「看步骤」才按题取回。反馈详情块本身仍不含答案与步骤。
+    """
 
     correct: bool
+    solution: str | None = None
+
+
+class SolutionOut(BaseModel):
+    """按题取回的解题步骤：只含步骤，不含答案与题面。"""
+
+    solution: str
 
 
 class TutorAskIn(BaseModel):
