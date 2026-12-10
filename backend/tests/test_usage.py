@@ -153,6 +153,38 @@ def test_totals_agent_split_and_daily_buckets(client: TestClient) -> None:
     }
 
 
+def test_successful_call_without_usage_still_counts(client: TestClient) -> None:
+    """成功调用但上游没给 usage：tokens 记 0，calls / by_agent / by_day 仍各算一次。
+
+    design §4.C 的「无 usage 记 0 计入 calls/failed」不只针对失败行——成功行没拿到
+    用量时同样不能把这次调用丢掉。
+    """
+    seed("tutor")
+    register_guide(client)
+
+    stats = fetch_stats(client, "?days=1")
+
+    assert stats["totals"] == {
+        "calls": 1,
+        "failed": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+    }
+    assert stats["by_agent"] == [
+        {
+            "agent": "tutor",
+            "calls": 1,
+            "failed": 0,
+            "total_tokens": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+        }
+    ]
+    today = datetime.now(UTC).date().isoformat()
+    assert stats["by_day"] == [{"date": today, "calls": 1, "total_tokens": 0}]
+
+
 def test_window_boundary_includes_the_first_day_only(client: TestClient) -> None:
     """区间是「今天往前 days-1 天到 UTC 今天」：days=3 时含 2 天前，不含 3 天前。"""
     seed("question_gen", days_ago=2, usage=(1, 1, 2))
