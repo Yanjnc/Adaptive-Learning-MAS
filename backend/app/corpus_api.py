@@ -11,7 +11,7 @@ import binascii
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.accounts import GuideAccount
 from app.content import load_knowledge_graph
@@ -42,12 +42,6 @@ class UploadIn(BaseModel):
 
     filename: str
     content_base64: str
-
-
-class AcceptIn(BaseModel):
-    """接受草案时可带修改后的字段；覆盖 payload 里的同名键。"""
-
-    overrides: dict[str, Any] = Field(default_factory=dict)
 
 
 class DraftOut(BaseModel):
@@ -210,10 +204,10 @@ def build_guide_corpus_router(coordinator: Coordinator) -> APIRouter:
 
     @router.post("/corpus/drafts/{draft_id}/accept", response_model=AcceptResultOut)
     def accept(
-        draft_id: int, body: AcceptIn | None = None, guide: GuideAccount = GUIDE
+        draft_id: int, body: dict[str, Any] | None = None, guide: GuideAccount = GUIDE
     ) -> AcceptResultOut:
-        """接受草案（可带修改后的字段）并按 kind 入库；新先修边立即生效。"""
-        overrides = {} if body is None else body.overrides
+        """接受草案并按 kind 入库；请求体平铺就是修改字段，空对象表示不改。"""
+        overrides: dict[str, Any] = {} if body is None else body
         try:
             result = accept_draft(draft_id, overrides)
         except UnknownDraft as exc:

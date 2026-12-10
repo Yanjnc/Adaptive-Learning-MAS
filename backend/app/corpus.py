@@ -29,12 +29,7 @@ from pypdf import PdfReader
 from app import system_log
 from app.content import load_knowledge_graph
 from app.db import connect
-from app.graph import (
-    ContentError,
-    GraphEdge,
-    KnowledgeGraph,
-    knowledge_point_order,
-)
+from app.graph import KnowledgeGraph
 from app.providers import LLMOutputError, LLMProvider, LLMProviderError, LLMRequest
 
 # 提示里的稳定标记：测试里的假 provider 靠它认出这类请求。
@@ -683,8 +678,9 @@ def _apply_edge(
         raise DraftNotApplicable("先修边的起点与终点不能是同一个知识点")
     baseline_ids = {point.id for point in graph.knowledge_points}
     both_baseline = source in baseline_ids and target in baseline_ids
-    if both_baseline:
-        _ensure_acyclic(graph, source, target)
+    # 新点只登记在 extra_knowledge_points，不在 KnowledgeGraph 里；验环另按 id/边
+    # 判定，把涉及新点的边也算进来（design §4.B）。
+    _ensure_acyclic(connection, graph, source, target)
     cursor = connection.execute(
         "INSERT OR IGNORE INTO extra_graph_edges (source, target, created_at) VALUES (?, ?, ?)",
         (source, target, system_log.now_iso()),
@@ -755,16 +751,50 @@ def _point_refs(connection: sqlite3.Connection, graph: KnowledgeGraph) -> dict[s
     return refs
 
 
-def _ensure_acyclic(graph: KnowledgeGraph, source: str, target: str) -> None:
-    """在「基线 + 已接受边」上验环；成环回 422 中文提示。"""
-    candidate = KnowledgeGraph(
-        knowledge_points=graph.knowledge_points,
-        edges=[*graph.edges, GraphEdge(source=source, target=target)],
-    )
-    try:
-        knowledge_point_order(candidate)
-    except ContentError as exc:
-        raise DraftNotApplicable("加这条先修边会形成先修环，请改方向或取消") from exc
+def _ensure_acyclic(
+    connection: sqlite3.Connection, graph: KnowledgeGraph, source: str, target: str
+) -> None:
+    """在「基线节点 ∪ 已接受新点」与「基线边 ∪ 全部已接受边 ∪ 候选边」上验环。
+
+    只用 id 与边判定，不伪造 KnowledgePointNode、也不把新点塞进 KnowledgeGraph
+    （新点没有例题与三档练习题，过不了图谱校验）；成环回 422 中文提示。
+    """
+    nodes = {point.id for point in graph.knowledge_points}
+    edges = {(edge.source, edge.target) for edge in graph.edges}
+    for row in connection.execute("SELECT id FROM extra_knowledge_points"):
+        nodes.add(str(row["id"]))
+    for row in connection.execute("SELECT source, target FROM extra_graph_edges"):
+        edge_source, edge_target = str(row["source"]), str(row["target"])
+        nodes.update((edge_source, edge_target))
+        edges.add((edge_source, edge_target))
+    nodes.update((source, target))
+    edges.add((source, target))
+    if _has_cycle(nodes, edges):
+        raise DraftNotApplicable("加这条先修边会形成先修环，请改方向或取消")
+
+
+def _has_cycle(nodes: set[str], edges: set[tuple[str, str]]) -> bool:
+    """有向图判环：DFS 三色标记；图谱规模很小，递归足够。"""
+    adjacency: dict[str, list[str]] = {node: [] for node in nodes}
+    for source, target in edges:
+        adjacency.setdefault(source, []).append(target)
+    visiting: set[str] = set()
+    done: set[str] = set()
+
+    def walk(node: str) -> bool:
+        if node in visiting:
+            return True
+        if node in done:
+            return False
+        visiting.add(node)
+        for nxt in adjacency.get(node, ()):
+            if walk(nxt):
+                return True
+        visiting.remove(node)
+        done.add(node)
+        return False
+
+    return any(walk(node) for node in adjacency)
 
 
 def _baseline_graph() -> KnowledgeGraph:

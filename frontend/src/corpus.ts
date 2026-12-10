@@ -90,14 +90,14 @@ export async function listCorpusDrafts(uploadId: number): Promise<CorpusDraft[]>
   return (await apiRequest<CorpusDrafts>(`/guide/corpus/uploads/${uploadId}/drafts`)).items
 }
 
-/** 接受草案；`overrides` 是指导者改过的字段，覆盖 payload 的同名字段。 */
+/** 接受草案；请求体本身就是指导者改过的字段（平铺，覆盖 payload 同名字段），无修改传空对象。 */
 export async function acceptCorpusDraft(
   draftId: number,
   overrides: Record<string, string>,
 ): Promise<CorpusAcceptResult> {
   return apiRequest<CorpusAcceptResult>(`/guide/corpus/drafts/${draftId}/accept`, {
     method: 'POST',
-    body: { overrides },
+    body: overrides,
   })
 }
 

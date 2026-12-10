@@ -88,7 +88,8 @@ def by_kind(drafts: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
 
 
 def accept(client: TestClient, draft_id: int, overrides: dict[str, Any] | None = None) -> Any:
-    body = {} if overrides is None else {"overrides": overrides}
+    """请求体就是修改字段本身（平铺），无修改传空对象（design §4.B）。"""
+    body = {} if overrides is None else overrides
     return client.post(f"/guide/corpus/drafts/{draft_id}/accept", json=body)
 
 
@@ -357,6 +358,36 @@ def test_accept_edge_with_reversed_direction_reports_cycle(db_path: Path) -> Non
 
     assert response.status_code == 422
     assert "环" in response.json()["detail"]
+
+
+def test_accept_edge_involving_new_points_rejects_cycle(db_path: Path) -> None:
+    """两端都是新点时也要验环：A→B 入库后，反向 B→A 必须 422（design §4.B）。"""
+    cyclic = dict(GOOD_DRAFT)
+    cyclic["knowledge_points"] = [
+        {"name": "新点甲", "suggested_id": "new-a", "prerequisite_names": []},
+        {"name": "新点乙", "suggested_id": "new-b", "prerequisite_names": []},
+    ]
+    cyclic["edges"] = [
+        {"source_id_or_name": "new-a", "target_id_or_name": "new-b"},
+        {"source_id_or_name": "new-b", "target_id_or_name": "new-a"},
+    ]
+    provider = ScriptedProvider([json.dumps(cyclic, ensure_ascii=False)])
+    with TestClient(create_app(provider=provider)) as client:
+        register_guide(client)
+        upload_id = upload_ok(client)["upload_id"]
+        drafts = drafts_of(client, upload_id)
+        points = by_kind(drafts, "knowledge_point")
+        edges = by_kind(drafts, "edge")
+        assert len(points) == 2 and len(edges) == 2
+        for point in points:
+            assert accept(client, point["id"]).status_code == 200
+
+        first = accept(client, edges[0]["id"])
+        second = accept(client, edges[1]["id"])
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 422
+    assert "环" in second.json()["detail"]
 
 
 def test_accept_edge_accepts_edited_endpoints(guide_client: TestClient) -> None:
