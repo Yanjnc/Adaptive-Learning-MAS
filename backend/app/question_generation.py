@@ -159,7 +159,8 @@ def build_request(point: KnowledgePointNode, difficulty: Difficulty) -> LLMReque
             ),
         ]
     )
-    return LLMRequest(system=SYSTEM_PROMPT, user=user)
+    # agent 标进请求（#8 C）：Token 统计按智能体分组，调用边界不必再传一遍。
+    return LLMRequest(system=SYSTEM_PROMPT, user=user, agent="question_gen")
 
 
 def _parse_draft(raw: str) -> QuestionDraft:

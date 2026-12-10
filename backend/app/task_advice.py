@@ -130,7 +130,7 @@ def build_request(
         )
     note = " ".join(schedule_note.split())[:SCHEDULE_NOTE_MAX_CHARS]
     lines.append(f"学校进度（指导者填写，可能为空）: {note or '（未填写）'}")
-    return LLMRequest(system=SYSTEM_PROMPT, user="\n".join(lines))
+    return LLMRequest(system=SYSTEM_PROMPT, user="\n".join(lines), agent="task_advice")
 
 
 def _mastery_text(profile: MasteryProfile, point_id: str) -> str:

@@ -198,6 +198,49 @@ def ensure_schema() -> None:
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_guide_messages_guide ON guide_messages (guide_id, id)"
         )
+        # Token 统计（#8 C）：每次 provider 调用一行（含失败）。tokens 三列可空——
+        # 上游没给 usage 时记 NULL，不伪造 0，免得「没上报」被算成「零消耗」。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS llm_calls (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL DEFAULT '',
+                prompt_tokens INTEGER,
+                completion_tokens INTEGER,
+                total_tokens INTEGER,
+                outcome TEXT NOT NULL,
+                error_kind TEXT,
+                latency_ms INTEGER NOT NULL
+            )
+            """
+        )
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_llm_calls_ts ON llm_calls (ts)")
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_llm_calls_agent ON llm_calls (agent, ts)"
+        )
+        # 结构化系统日志（#8 D）：降级事件、provider 错误、5xx 等都由这里落一行，
+        # 查询与筛选在 log_query 里做，表只管写。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS system_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts TEXT NOT NULL,
+                level TEXT NOT NULL,
+                event TEXT NOT NULL,
+                message TEXT NOT NULL,
+                detail TEXT,
+                source TEXT NOT NULL
+            )
+            """
+        )
+        # 分页按 id 倒序（新在前），走主键即可；索引名沿用契约里的叫法。
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_system_logs_ts ON system_logs (id)")
+        # 变式题审核（#8 A）：给已生成的题加审核状态。待审核照常出给学习者，
+        # 只有 blocked 不再出——新库否则永远无题可做。
+        _add_review_columns_to_generated_questions(connection)
 
 
 def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:
@@ -211,3 +254,19 @@ def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:
             "ALTER TABLE answer_records ADD COLUMN difficulty TEXT NOT NULL "
             f"DEFAULT '{Difficulty.MEDIUM.value}'"
         )
+
+
+def _add_review_columns_to_generated_questions(connection: sqlite3.Connection) -> None:
+    """#8 A：给老库的 generated_questions 补审核状态，已有题按 pending 起算。
+
+    幂等：用 ``PRAGMA table_info`` 判断列是否存在，重复启动不会重复 ALTER；
+    老库里的题保持照常出给学习者（pending），不会被误判成已屏蔽。
+    """
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(generated_questions)")}
+    if "review_status" not in columns:
+        connection.execute(
+            "ALTER TABLE generated_questions ADD COLUMN review_status TEXT NOT NULL "
+            "DEFAULT 'pending'"
+        )
+    if "reviewed_at" not in columns:
+        connection.execute("ALTER TABLE generated_questions ADD COLUMN reviewed_at TEXT")

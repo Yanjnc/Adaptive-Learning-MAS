@@ -15,15 +15,29 @@ import {
   type BoundLearner,
 } from './auth'
 import { fetchLearnerAnswers } from './guide'
+import GuideCorpusView from './views/guide/GuideCorpusView.vue'
 import GuideJudgeView from './views/guide/GuideJudgeView.vue'
+import GuideLogsView from './views/guide/GuideLogsView.vue'
 import GuideMessagesView from './views/guide/GuideMessagesView.vue'
+import GuideReviewView from './views/guide/GuideReviewView.vue'
 import GuideTasksView from './views/guide/GuideTasksView.vue'
+import GuideUsageView from './views/guide/GuideUsageView.vue'
 import { ApiError } from './http'
 import { formatMoment } from './time'
 
 const emit = defineEmits<{ back: [] }>()
 
-const page = ref<'overview' | 'tasks' | 'messages' | 'judge' | 'system'>('overview')
+type Page =
+  | 'overview'
+  | 'tasks'
+  | 'messages'
+  | 'judge'
+  | 'review'
+  | 'corpus'
+  | 'usage'
+  | 'logs'
+
+const page = ref<Page>('overview')
 const inviteCode = ref('')
 const learners = ref<BoundLearner[]>([])
 const selected = ref<Progress | null>(null)
@@ -36,13 +50,16 @@ const regPassword = ref('')
 const loginName = ref('')
 const loginPassword = ref('')
 
-/** 顶栏页名：教学组三页 + 评审组 + 系统组。 */
-const TITLES: Record<typeof page.value, string> = {
+/** 顶栏页名：教学组三页 + 评审组 + 系统组四页。 */
+const TITLES: Record<Page, string> = {
   overview: '总览',
   tasks: '任务',
   messages: '留言',
   judge: '评委区',
-  system: '系统工具',
+  review: '变式题审核',
+  corpus: '教材语料',
+  usage: 'Token 统计',
+  logs: '系统日志',
 }
 
 async function refresh(): Promise<void> {
@@ -187,11 +204,35 @@ onMounted(() => {
         <div class="group-title side-text">系统组</div>
         <button
           class="side-item"
-          :class="{ active: page === 'system' }"
+          :class="{ active: page === 'review' }"
           type="button"
-          @click="page = 'system'"
+          @click="page = 'review'"
         >
-          <span class="ic">🛠</span><span class="side-text">系统工具</span>
+          <span class="ic">🧐</span><span class="side-text">变式题审核</span>
+        </button>
+        <button
+          class="side-item"
+          :class="{ active: page === 'corpus' }"
+          type="button"
+          @click="page = 'corpus'"
+        >
+          <span class="ic">📚</span><span class="side-text">教材语料</span>
+        </button>
+        <button
+          class="side-item"
+          :class="{ active: page === 'usage' }"
+          type="button"
+          @click="page = 'usage'"
+        >
+          <span class="ic">📈</span><span class="side-text">Token 统计</span>
+        </button>
+        <button
+          class="side-item"
+          :class="{ active: page === 'logs' }"
+          type="button"
+          @click="page = 'logs'"
+        >
+          <span class="ic">🧾</span><span class="side-text">系统日志</span>
         </button>
       </nav>
     </aside>
@@ -291,14 +332,10 @@ onMounted(() => {
         <GuideTasksView v-else-if="page === 'tasks'" :learners="learners" />
         <GuideMessagesView v-else-if="page === 'messages'" :learners="learners" />
         <GuideJudgeView v-else-if="page === 'judge'" :learners="learners" />
-
-        <section v-else class="placeholder">
-          <div class="page-title">系统工具</div>
-          <div class="callout tip">
-            <span class="ci">💡</span>
-            <div>变式题审核、教材语料与图谱构建、Token 统计、系统日志属完整范围，见 issue #8。</div>
-          </div>
-        </section>
+        <GuideReviewView v-else-if="page === 'review'" />
+        <GuideCorpusView v-else-if="page === 'corpus'" />
+        <GuideUsageView v-else-if="page === 'usage'" />
+        <GuideLogsView v-else-if="page === 'logs'" />
       </div>
     </main>
   </div>

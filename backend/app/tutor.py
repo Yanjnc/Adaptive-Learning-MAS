@@ -256,4 +256,4 @@ def build_request(
         lines.append("- （还没有对话）")
     said = message.strip() if message and message.strip() else "（我答错了，想请你引导我）"
     lines.append(f"学习者这次的话: {said}")
-    return LLMRequest(system=SYSTEM_PROMPT, user="\n".join(lines))
+    return LLMRequest(system=SYSTEM_PROMPT, user="\n".join(lines), agent="tutor")
