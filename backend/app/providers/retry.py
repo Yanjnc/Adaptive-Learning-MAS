@@ -14,6 +14,11 @@ class RetryingProvider(LLMProvider):
         self._inner = inner
         self._max_attempts = max_attempts
 
+    @property
+    def provider_name(self) -> str:
+        """透传内层实现标识：重试不改变「谁在服务」。"""
+        return self._inner.provider_name
+
     def complete(self, request: LLMRequest) -> str:
         attempts_left = self._max_attempts
         while True:

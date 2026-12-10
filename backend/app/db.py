@@ -127,6 +127,31 @@ def ensure_schema() -> None:
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_sessions_subject ON sessions (subject_kind, subject_id)"
         )
+        # Agent 轨迹（#13）：provider 调用边界的埋点行。agent 用字符串而非库枚举，
+        # 4 个月周期加 mastery_analysis/path_planning 时不用改表（issue #13 锁定契约）。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS agent_traces (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts TEXT NOT NULL,
+                learner_id TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                question_id TEXT NOT NULL,
+                knowledge_point TEXT NOT NULL,
+                difficulty TEXT NOT NULL,
+                attempt INTEGER NOT NULL,
+                outcome TEXT NOT NULL,
+                degraded_reason TEXT,
+                provider TEXT NOT NULL,
+                latency_ms INTEGER NOT NULL,
+                input_kind TEXT NOT NULL,
+                output_summary TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_agent_traces_learner ON agent_traces (learner_id, id)"
+        )
 
 
 def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:

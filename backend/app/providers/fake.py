@@ -21,6 +21,10 @@ class ScriptedProvider(LLMProvider):
         self._chunk_size = chunk_size
         self.calls: list[LLMRequest] = []
 
+    @property
+    def provider_name(self) -> str:
+        return "scripted"
+
     def complete(self, request: LLMRequest) -> str:
         outcome = self._next(request)
         if isinstance(outcome, LLMProviderError):
