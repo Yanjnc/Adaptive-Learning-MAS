@@ -16,6 +16,7 @@ import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
+from app import system_log
 from app.agent_traces import TraceContext, record_outcome
 from app.graph import KnowledgePointNode
 from app.models import Question
@@ -91,6 +92,7 @@ class Tutor:
                 degraded_reason=str(exc),
                 output_summary="",
             )
+            _log_degraded("Tutor 调用失败，已换成兜底提示", str(exc))
             raise TutorError(f"答疑调用失败: {exc}") from exc
 
         text = raw.strip()
@@ -104,6 +106,7 @@ class Tutor:
                 degraded_reason="答疑回复为空",
                 output_summary="",
             )
+            _log_degraded("Tutor 回复为空，已换成兜底提示", "答疑回复为空")
             raise TutorError("答疑回复为空")
         if reveals_answer(text, question.answer):
             hint = fallback_hint(point.example.stem, question.stem)
@@ -116,6 +119,7 @@ class Tutor:
                 degraded_reason="回复泄露最终答案，已换成兜底提示",
                 output_summary=hint,
             )
+            _log_degraded("Tutor 回复泄露答案，已换成兜底提示", "回复泄露答案")
             return TutorReply(text=hint, degraded=True)
         record_outcome(
             trace,
@@ -177,6 +181,7 @@ class Tutor:
                         degraded_reason="流式回复泄露最终答案，已换成兜底提示",
                         output_summary=fallback_hint(point.example.stem, question.stem),
                     )
+                    _log_degraded("Tutor 流式回复泄露答案，已换成兜底提示", "回复泄露答案")
                     raise TutorLeak(f"流式回复泄题：{seen}")
                 pending += chunk
                 hold = pending_reveal_chars(pending)
@@ -193,6 +198,7 @@ class Tutor:
                 degraded_reason=str(exc),
                 output_summary="",
             )
+            _log_degraded("Tutor 流式调用失败，已换成兜底提示", str(exc))
             raise TutorError(f"答疑调用失败: {exc}") from exc
 
         if not seen.strip():
@@ -205,6 +211,7 @@ class Tutor:
                 degraded_reason="答疑回复为空",
                 output_summary="",
             )
+            _log_degraded("Tutor 流式回复为空，已换成兜底提示", "答疑回复为空")
             raise TutorError("答疑回复为空")
         # 收尾：被压住的那截已经过 ``seen`` 的判定，照常发出去。
         if pending:
@@ -218,6 +225,21 @@ class Tutor:
             degraded_reason=None,
             output_summary=seen,
         )
+
+
+def _log_degraded(message: str, detail: str) -> None:
+    """降级进系统日志（#8 D）：warning 级、事件 ``tutor_degraded``、来源 tutor。
+
+    ``provider_error`` 那行说明「这次调用没成」，这行说明「学习者拿到的是后端
+    换上的兜底提示」——机制与业务后果两件事，都要有据可查。
+    """
+    system_log.log_event(
+        "warning",
+        "tutor_degraded",
+        message,
+        detail=detail,
+        source="tutor",
+    )
 
 
 def fallback_hint(example_stem: str, question_stem: str) -> str:
