@@ -11,7 +11,6 @@
 import { computed, onMounted, ref } from 'vue'
 
 import {
-  MASTERY_THRESHOLD,
   fetchAnswers,
   fetchKnowledgeGraph,
   fetchProgress,
@@ -97,10 +96,14 @@ async function loadGraph(): Promise<void> {
   }
 }
 
+/** 达标线权威值在后端 config，随每条掌握度下发（#13）：全图共用一份，取第一条。 */
+const threshold = computed(() => progress.value?.mastery[0]?.threshold ?? null)
+
 const headerLine = computed(() => {
   if (progress.value === null) return ''
   const p = progress.value
-  return `已掌握 ${p.mastered_points} / ${p.total_points} 个知识点 · 正在学：${p.knowledge_point.name} · 达标线 ${masteryPercent(MASTERY_THRESHOLD)}%`
+  const suffix = threshold.value === null ? '' : ` · 达标线 ${masteryPercent(threshold.value)}%`
+  return `已掌握 ${p.mastered_points} / ${p.total_points} 个知识点 · 正在学：${p.knowledge_point.name}${suffix}`
 })
 
 // —— 正确率趋势 ——
@@ -129,7 +132,8 @@ const yTicks = [0, 0.5, 1].map((value) => ({
   y: yOf(value),
   label: `${masteryPercent(value)}%`,
 }))
-const thresholdY = yOf(MASTERY_THRESHOLD)
+/** 达标线的画布 y；阈值未到（进度还没加载）时为 null，模板据此不画这条线。 */
+const thresholdY = computed(() => (threshold.value === null ? null : yOf(threshold.value)))
 
 const trend = computed(() => {
   const days = trendDays.value
@@ -176,9 +180,9 @@ function barHeight(total: number): string {
 
 const layout = computed(() => (graph.value === null ? null : layoutGraph(graph.value)))
 const states = computed<Map<string, PointState>>(() =>
-  graph.value === null || progress.value === null
+  graph.value === null || progress.value === null || threshold.value === null
     ? new Map()
-    : pointStates(graph.value, progress.value, MASTERY_THRESHOLD),
+    : pointStates(graph.value, progress.value, threshold.value),
 )
 const currentId = computed(() => progress.value?.knowledge_point.id ?? '')
 
@@ -249,7 +253,7 @@ const graphLabel = computed(() => {
           <span class="bl">{{ entry.knowledge_point.name }}</span>
           <div v-if="entry.mastery !== null" class="bar">
             <i :style="{ width: masteryPercent(entry.mastery) + '%' }"></i>
-            <span class="mark"></span>
+            <span class="mark" :style="{ left: entry.threshold * 100 + '%' }"></span>
           </div>
           <div v-else class="bar empty"></div>
           <span class="bv">{{ entry.mastery !== null ? masteryPercent(entry.mastery) + '%' : '—' }}</span>
@@ -277,8 +281,8 @@ const graphLabel = computed(() => {
       <template v-else>
         <template v-if="trendBy === 'day'">
           <p class="tiny">
-            只画有作答的日子（近 {{ ANALYSIS_DAYS }} 个练习日）；横虚线是
-            {{ masteryPercent(MASTERY_THRESHOLD) }}% 达标线。
+            只画有作答的日子（近 {{ ANALYSIS_DAYS }} 个练习日）；<template v-if="threshold !== null">横虚线是
+            {{ masteryPercent(threshold) }}% 达标线。</template>
           </p>
           <svg
             v-if="trend"
@@ -307,6 +311,7 @@ const graphLabel = computed(() => {
               </text>
             </g>
             <line
+              v-if="thresholdY !== null"
               class="threshold"
               :x1="PAD.left"
               :x2="CHART_W - PAD.right"
@@ -335,7 +340,11 @@ const graphLabel = computed(() => {
             <span class="bl">{{ stat.name }}</span>
             <div class="bar">
               <i :style="{ width: masteryPercent(stat.accuracy) + '%' }"></i>
-              <span class="mark"></span>
+              <span
+                v-if="threshold !== null"
+                class="mark"
+                :style="{ left: threshold * 100 + '%' }"
+              ></span>
             </div>
             <span class="bv">{{ masteryPercent(stat.accuracy) }}%</span>
             <span class="bn">{{ stat.correct }}/{{ stat.total }} 题</span>

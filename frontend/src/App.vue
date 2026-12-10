@@ -41,6 +41,14 @@ const TITLES: Record<ViewId, string> = {
 
 const view = ref<ViewId>('practice')
 const collapsed = ref(false)
+/**
+ * 沉浸模式（#13 D3）：`?immersive=1` 直接进录屏视图，隐掉侧栏、侧栏切换按钮与
+ * 练习页的两块摘要（看板摘要、例题讲解），只留题面/作答/反馈/Tutor 对话。
+ *
+ * 只读 URL、不落 localStorage、设置页不加开关：这是给一次录屏用的镜头角度，
+ * 不是学习者要长期维护的偏好；默认不带参数即原样，学习者默认视图完全不变。
+ */
+const immersive = new URLSearchParams(window.location.search).get('immersive') === '1'
 const fontScale = ref<FontScale>(loadFontScale())
 const learnerId = getLearnerId()
 const appMode = ref<'learner' | 'guide'>('learner')
@@ -65,7 +73,7 @@ function setFont(scale: FontScale): void {
 <template>
   <GuideApp v-if="appMode === 'guide'" @back="appMode = 'learner'" />
   <div v-else class="app" :class="{ collapsed }">
-    <aside class="sidebar">
+    <aside v-if="!immersive" class="sidebar">
       <button class="side-ident" type="button" @click="view = 'settings'">
         <span class="avatar">🙂</span>
         <span class="side-label side-text">
@@ -104,7 +112,15 @@ function setFont(scale: FontScale): void {
 
     <main class="main">
       <header class="topbar">
-        <button class="icon-btn" type="button" title="收起/展开侧栏" @click="collapsed = !collapsed">☰</button>
+        <button
+          v-if="!immersive"
+          class="icon-btn"
+          type="button"
+          title="收起/展开侧栏"
+          @click="collapsed = !collapsed"
+        >
+          ☰
+        </button>
         <h1>{{ TITLES[view] }}</h1>
         <div class="spacer"></div>
         <div class="seg" role="group" aria-label="字号">
@@ -121,7 +137,11 @@ function setFont(scale: FontScale): void {
       </header>
 
       <div class="content">
-        <PracticeView v-if="view === 'practice'" @navigate="view = $event" />
+        <PracticeView
+          v-if="view === 'practice'"
+          :immersive="immersive"
+          @navigate="view = $event"
+        />
         <AnalyticsView v-else-if="view === 'analytics'" />
         <TasksView v-else-if="view === 'tasks'" @navigate="view = $event" />
         <MessagesView v-else-if="view === 'messages'" />

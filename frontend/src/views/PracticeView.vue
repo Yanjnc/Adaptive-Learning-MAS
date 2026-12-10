@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
-  MASTERY_THRESHOLD,
   SolutionError,
   TutorStreamError,
   fetchProgress,
@@ -11,6 +10,7 @@ import {
   streamTutorReply,
   type Difficulty,
   type KnowledgePoint,
+  type MasteryEntry,
   type Progress,
 } from '../api'
 import { getLearnerId } from '../learner'
@@ -60,6 +60,13 @@ interface LastAnswered {
 }
 
 const emit = defineEmits<{ navigate: [view: 'analytics'] }>()
+
+/**
+ * 沉浸模式（#13 D3）：父级按 URL 的 `?immersive=1` 传进来，本页只做两件事——
+ * 收起「例题讲解」与「看板摘要」两块。题面、作答、反馈、Tutor 对话一律照旧，
+ * 因为录屏要证明的是答题链路真的在用，不是只截一张好看的图。
+ */
+const props = withDefaults(defineProps<{ immersive?: boolean }>(), { immersive: false })
 
 const difficultyLabels: Record<Difficulty, string> = {
   low: '低',
@@ -208,14 +215,18 @@ function onExampleToggle(event: Event): void {
   exampleOpen.value = (event.currentTarget as HTMLDetailsElement).open
 }
 
-/** 当前知识点的掌握度（0–1 或 null）：看板摘要块用。 */
-const currentMastery = computed<number | null>(() => {
+/** 当前知识点的掌握度条目（含先验/阈值/窗口口径，#13 D1）：看板摘要块用。 */
+const currentEntry = computed<MasteryEntry | null>(() => {
   if (progress.value === null || question.value === null) return null
-  const entry = progress.value.mastery.find(
-    (item) => item.knowledge_point.id === question.value?.knowledge_point.id,
+  return (
+    progress.value.mastery.find(
+      (item) => item.knowledge_point.id === question.value?.knowledge_point.id,
+    ) ?? null
   )
-  return entry?.mastery ?? null
 })
+
+/** 当前知识点的掌握度（0–1 或 null）：没练过的知识点没有估计。 */
+const currentMastery = computed<number | null>(() => currentEntry.value?.mastery ?? null)
 
 /** 已经有兜底回复时提示一次，避免每条降级消息都刷一句。 */
 const degradedVisible = computed(() => tutorMessages.value.some((entry) => entry.degraded))
@@ -470,7 +481,7 @@ async function scrollTutorToBottom(): Promise<void> {
       <div class="col-main">
         <!-- 折叠用原生 <details> 而非 ADR-0002 原定的 Vue transition：开合与键盘语义浏览器内建，可访问性更好。 -->
         <details
-          v-if="exampleReady && (example || exampleMissing)"
+          v-if="!props.immersive && exampleReady && (example || exampleMissing)"
           class="blk"
           :open="exampleOpen"
           @toggle="onExampleToggle"
@@ -557,13 +568,16 @@ async function scrollTutorToBottom(): Promise<void> {
         <p v-if="solutionMissing" class="degraded-note">{{ OLD_QUESTION_NOTE }}</p>
         <p v-if="solutionError" class="error">{{ solutionError }}</p>
 
-        <details class="blk summary-blk">
+        <details v-if="!props.immersive" class="blk summary-blk">
           <summary>📊 看板摘要</summary>
           <div class="blk-body">
-            <template v-if="currentMastery !== null">
-              当前知识点掌握度 <b>{{ masteryPercent(currentMastery) }}%</b>（达标线 {{ masteryPercent(MASTERY_THRESHOLD) }}%）
+            <template v-if="currentEntry !== null && currentMastery !== null">
+              当前知识点掌握度 <b>{{ masteryPercent(currentMastery) }}%</b>（达标线 {{ masteryPercent(currentEntry.threshold) }}%）
               <!-- 必须带 .bar 基类：轨道高度、填充与达标线竖线的样式都挂在 .bar 上，只写 .summary-bar 会得到一条 0 高的空 div。 -->
-              <div class="bar summary-bar"><i :style="{ width: masteryPercent(currentMastery) + '%' }"></i><span class="mark"></span></div>
+              <div class="bar summary-bar">
+                <i :style="{ width: masteryPercent(currentMastery) + '%' }"></i>
+                <span class="mark" :style="{ left: currentEntry.threshold * 100 + '%' }"></span>
+              </div>
               <button class="link-btn" type="button" @click="emit('navigate', 'analytics')">查看学习分析 →</button>
             </template>
             <p v-else class="dim">这个知识点还没练出掌握度。</p>

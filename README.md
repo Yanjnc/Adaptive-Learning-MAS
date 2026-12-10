@@ -108,7 +108,7 @@ cd frontend && npm ci && npm run dev
 
 ## 演示动线（开题现场）
 
-1. 打开 <http://localhost:5173> —— 左侧栏：练习、学习分析、设置、账号可用，任务/留言仍标「完整范围」占位；练习页从上到下：💡 例题讲解（没练过的知识点默认展开）、题目块与答题卡、📊 看板摘要，右栏是 Tutor 对话。默认匿名，无需登录。
+1. 打开 <http://localhost:5173> —— 左侧栏：练习、学习分析、任务、留言、设置、账号可用；练习页从上到下：💡 例题讲解（没练过的知识点默认展开）、题目块与答题卡、📊 看板摘要，右栏是 Tutor 对话。默认匿名，无需登录。
 2. 看例题讲解 → 在答题卡输入答案 → 提交。**答对**：绿色 callout「答对啦！」并换下一题；连续答对 2 题，题面「难度」标签从「中」升到「高」。**答错**：红色 callout「再想想看」+ 反馈详情（上一题题面 / 我的作答 / 知识点 / 档位），例题块自动收起，Tutor 自动出现引导语（真流式：后端 SSE 逐片下发、界面边收边长，只提问、不给答案）。
 3. 在 Tutor 输入框追问「为什么要先凑十？」——得到针对屏幕上这道题的进一步引导；同一道题的对话会保留，换题才开新一段。
 4. 展开 📊 看板摘要：当前知识点掌握度与 80% 达标线；「学习分析」页看全部知识点的掌握度视图，「正在学」沿先修边前进。
@@ -128,7 +128,9 @@ cd frontend && npm ci && npm run dev
 | POST | `/api/answers` | 提交作答（带 `question_id`），立即返回对错；答对时一并带回**解题步骤**，答错不带；题目已翻页回 **409** 且不落记录；是否换点由协调者按掌握度重新规划 |
 | GET | `/api/questions/{question_id}/solution` | 某道题的**解题步骤**（答错后点「看步骤」才请求）；**仅本人已作答的题可取**，未作答、题不存在或旧题没有步骤回 **404** |
 | GET | `/api/answers` | 本人的答题记录（题目快照、难度、对错、时间） |
-| GET | `/api/progress` | 当前在练的知识点、已掌握数、各点掌握度 |
+| GET | `/api/progress` | 当前在练的知识点、已掌握数、各点掌握度。每个点的掌握度都带估计口径：`prior`（中性先验）、`threshold`（达标线）、`window_size`（窗口 N）、`sample_sufficient`（该点答题数是否够 N）、`recent_attempts`（窗口内逐条 `{question_id, correct, ts}`，旧→新）——口径由后端下发，前端不写死 0.8/3 |
+| GET | `/api/tasks` | 布置给本人的**学习任务**与进度（任务页；已撤销的不显示，布置人已解绑的也只在做完后保留） |
+| GET | `/api/messages` | **指导者**写给本人的留言，只读，按写下先后 |
 | POST | `/api/tutor` | 答疑；`message` 为空表示「我答错了，引导我」，`question_id` 指定答疑对象（缺省为当前题） |
 | POST | `/api/tutor/stream` | 同上，但走 SSE：`delta` 事件逐片下发正文，`done` 事件带最终正文与 `degraded`；客户端以 `done.text` 为准 |
 | GET | `/api/tutor` | 某道题上的答疑历史（刷新后回看），`?question_id=` 缺省为当前题 |
@@ -143,13 +145,113 @@ cd frontend && npm ci && npm run dev
 | GET | `/guide/learners` | 已绑定的学习者列表（含当前知识点与掌握数量） |
 | POST | `/guide/learners` | 凭 6 位邀请码添加学习者；错误码 404，重复绑定 409 |
 | DELETE | `/guide/learners/{learner_id}` | 解除绑定 |
-| GET | `/guide/learners/{learner_id}/progress` | 查看已绑定学习者的掌握度，仍由答题记录推演 |
+| GET | `/guide/learners/{learner_id}/progress` | 查看已绑定学习者的掌握度，仍由答题记录推演（与 `/api/progress` 同一模型，含上面的估计口径字段） |
+| GET | `/guide/learners/{learner_id}/answers` | 已绑定学习者的练习记录明细，与学习者自己的 `/api/answers` 是同一份记录 |
+| GET | `/guide/trace` | **agent 轨迹时间线**（trace v0，见下文「可观测性」）：新行在前；`limit` 默认 50、上限 500；`?learner_id=` 可选，只看一位**已绑定**学习者，未绑定回 404；鉴权复用指导者会话 `guide_session` Cookie（无凭证 401） |
+| GET | `/guide/tasks` | 自己布置的任务与进度（最近布置在前，已撤销的带撤销时间） |
+| POST | `/guide/learners/{learner_id}/task-draft` | 任务 AI 建议草案，**不落库**；provider 不可用时回确定性草案并标 `degraded`（AI 建议、人拍板） |
+| POST | `/guide/tasks` | 布置任务（指导者确认后才生效）；同知识点已有进行中的任务回 409 |
+| POST | `/guide/tasks/{task_id}/cancel` | 撤销任务；已做完回 409 |
+| POST | `/guide/learners/{learner_id}/messages` | 给已绑定学习者写一条留言；空留言回 422 |
+| GET | `/guide/messages` | 自己写过的留言，最近写的在前 |
 
 响应模型见 `backend/app/schemas.py`。口令用 PBKDF2-HMAC-SHA256 加盐慢哈希，明文不落库；会话令牌存 SQLite、经 HttpOnly + SameSite=Lax Cookie 传递。
 
+## 可观测性（agent 轨迹）
+
+系统在 **LLM 调用的边界**上把每次调用记成一行结构化轨迹（**trace v0**），落 `agent_traces` 表，经 `GET /guide/trace` 只读下发，供导师评审时核对「哪个智能体、就哪道题、用哪个 provider、成功还是降级、花了多久、产出了什么」。**行由后端生成，前端零拼装、零补全**——「可解释性」拿得出可核对的行，而不是界面上编出来的说明。
+
+轨迹覆盖 provider 调用边界（出题、Tutor 非流式与流式），**外加两条兜底行**：出题重试耗尽改用例题变形时，协调者补记一行 `provider=fallback`；**Tutor 故障**（调用失败、空回复）换成兜底提示时同样补一行 `provider=fallback`，摘要就是学习者看到的那条兜底提示——让时间线不只留一串失败、而无「最后用了兜底」的记录。泄题护栏那行本身已经记了兜底提示，不重复记第二行。除此之外不是全链路日志；Token 用量不记（属完整范围的 `llm_calls`，见 #8）。
+
+### trace v0 的 13 字段（+ 自增主键 `id`）
+
+| 字段 | 含义 |
+| --- | --- |
+| `id` | 自增主键；时间线按它倒序，前端据此高亮最新一行 |
+| `ts` | 写入时刻（UTC，ISO 8601） |
+| `learner_id` | 归属**学习者**（匿名 ID 或已注册账号绑定的同一 ID） |
+| `agent` | 字符串：v0 只有 `question_gen` / `tutor` |
+| `question_id` | 稳定题 ID（由出题位决定，见实现决策 17），据此与屏幕上的那道题对齐 |
+| `knowledge_point` | **知识点** ID；显示名称由前端取图谱数据补，轨迹行不冗余存 |
+| `difficulty` | **难度档**：`low` / `medium` / `high` |
+| `attempt` | 重试序号，0 起；出题每次尝试一行，兜底行接在最后一次尝试之后（如 3 次重试后为 3）；Tutor 每次调用一行、固定 0，故障兜底行接在其后为 1 |
+| `outcome` | `ok` / `failed` / `degraded`，语义见下 |
+| `degraded_reason` | 降级或拒绝的原因，`outcome=degraded` 时必填 |
+| `provider` | 产出这一行的来源：`deepseek`（真实调用）/ `missing_key`（缺 key 的占位实现）/ `fallback`（出题重试耗尽后的例题变形、Tutor 故障换上的兜底提示——都不是一次 provider 调用）；测试注入的假实现记为 `scripted` |
+| `latency_ms` | 调用边界耗时（毫秒） |
+| `input_kind` | 输入形态：`question_generation` / `tutor_reply` / `tutor_stream` |
+| `output_summary` | 产出摘要，由后端截断（正文 120 字、原因 200 字） |
+
+`id` 是自增主键，其余 13 项即契约所说的「trace v0 的 13 字段」；表宽 14 列，完整率按这 13 项数。
+
+**三条约束**（锁定契约，改表前先改规格）：
+
+1. `output_summary` **只由后端生成**——前端不参与、不补全；
+2. `outcome=degraded` ⇒ `degraded_reason` **必填**；
+3. `agent` 是**字符串**而非库枚举：4 个月后加 `mastery_analysis` / `path_planning` 不用改表。
+
+### outcome 三种语义
+
+| outcome | 含义 | 与响应契约的关系 |
+| --- | --- | --- |
+| `ok` | provider 产出了可用结果 | 正常路径 |
+| `failed` | provider 有输出，但被校验门或解析拒绝（会重试） | 该次尝试失败，仍可回 200 |
+| `degraded` | 系统走了兜底：provider 不可用（缺 key、超时、故障、空回复），或模型回复被护栏换掉（Tutor 泄题），或出题耗尽重试改用例题变形、Tutor 故障换成兜底提示（这两条是兜底行） | 对应响应/消息里的 `degraded: true`；兜底行的 `output_summary` 是实际下发给学习者的兜底内容 |
+
+`outcome` 描述的是**学习者实际拿到的东西是怎么来的**：`ok` = 模型原话，`failed` = 这次尝试作废（会重试），`degraded` = 后端换上了兜底内容（兜底提示或例题变形）。因此 `degraded` 行与响应里的 `degraded: true` 一一对应；看轨迹时不必再从响应反推「学习者到底看到了模型还是兜底」。
+
+### 写入策略：绝不阻断答题
+
+独立 SQLite 连接、同步写、**50ms 超时**；任何 sqlite 异常一律吞掉，只累加失败计数并打一行 warning 日志，既不让作答等轨迹，也不因此回 5xx。代价是极端并发下可能少一行——所以轨迹完整率要实测，不能假定 100%。
+
+### 怎样核对一份轨迹
+
+```bash
+# 1) 登录指导者端，把会话 Cookie 存到文件（无凭证回 401）
+curl -s -c /tmp/guide.txt -o /dev/null -w '%{http_code}\n' \
+  -X POST http://127.0.0.1:8000/guide/login \
+  -H 'Content-Type: application/json' -d '{"username":"导师","password":"…"}'
+# 2) 取最近 20 行（limit 默认 50，上限 500）
+curl -s -b /tmp/guide.txt 'http://127.0.0.1:8000/guide/trace?limit=20' | python -m json.tool
+# 3) 只看一位学习者（必须已绑定，否则 404）
+curl -s -b /tmp/guide.txt 'http://127.0.0.1:8000/guide/trace?learner_id=<匿名 ID>'
+```
+
+鉴权口径已实测（2026-12-09）：无凭证 401、注册/登录后 200、`?learner_id=` 未绑定 404、绑定后 200——与 `/guide` 区其余端点共用同一道 `require_guide` 闸门，**没有**另一套 `X-Guide-Token` 头。
+
+看一份轨迹时对三件事：① 最新一行的 `ts`、`question_id` 是不是刚才那次调用、屏幕上那道题；② 有 key 时 `provider=deepseek` + `outcome=ok`，不配 key 时 `provider=missing_key` + `outcome=degraded` 且 `degraded_reason` 有内容；③ **字段完整率**——按**适用字段**统计：逐行数 13 个字段，`degraded_reason` 只在 `outcome=degraded` 时适用，`output_summary` 在 provider 未产出任何内容时（缺 key / 故障 / 空回复）不适用、不计入分母；其余字段一律要求非空。完整率 = 非空字段数 / 适用字段数。有 key 与无 key 各录一轮再报数字；**具体数值以评审前实测为准**，本工单不写死。
+
+## 评审当天 runbook（导师评审包 D4）
+
+1. **起后端**：`cd backend && ./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000`；或仓库根目录 `./start-dev.sh` 一起起前后端。没配 `DEEPSEEK_API_KEY` 也能起，直接走降级路径（见下）。
+2. **造轨迹**：<http://localhost:5173> 上做一题（出题落一行）、答错让 Tutor 引导或主动追问一次（答疑落一行）。
+3. **看轨迹**：指导者端注册/登录 → 凭**邀请码**绑定该学习者 → 总览页的轨迹时间线（评委区）；要直取原始数据也有一旁路：下面 curl 打 `/guide/trace`。
+4. **要重来时**：见「重置两法」。
+5. **演示没有 key / 断网的降级**：见「无 key 切换命令」。
+6. **视频**：由使用者在本地录制（纯**无声**录屏，画面含后端终端或浏览器网络面板，按三观察点组织：可解释性证据、MAS 必要性话术收敛为「可解释性 + 工程兜底」、工程兜底不白屏）。本工单只交付这两段操作说明，**不含录屏文件**。
+
+### 重置两法（复用现有机制，零新代码）
+
+| 做法 | 效果 | 注意 |
+| --- | --- | --- |
+| 设置页「清空本地数据」 | 浏览器丢掉当前匿名 ID，刷新后拿到新匿名 ID，进度从零开始 | 旧记录仍在库里、按旧 ID 隔离，不影响演示；要连库一起清看下一行 |
+| 删 `backend/data/learning.sqlite3` 后重启后端 | 答题记录、账号、绑定、任务、留言、**轨迹**一并清零 | 先停后端再删；表结构在启动时自动重建。若改过 `ADAPTIVE_MATH_DB`，删它指向的那个文件 |
+
+### 无 key 切换命令
+
+```bash
+# 入降级路径：不设 DEEPSEEK_API_KEY 重启后端（bash）
+unset DEEPSEEK_API_KEY
+cd backend && ./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000
+# 回到真实 provider
+DEEPSEEK_API_KEY=sk-... ./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000
+```
+
+降到降级路径后：题目来自**例题**程序化变形（响应 `degraded: true`）、答疑走确定性兜底提示，闭环不中断；轨迹里新行是 `provider=missing_key` + `outcome=degraded`，原因写明「未配置 DEEPSEEK_API_KEY」。Key 配回来后新出题位重新尝试 LLM，无需清库。
+
 ## 数据模型
 
-SQLite 七张表（`backend/app/db.py`）：
+SQLite 十张表（`backend/app/db.py`）：
 
 - `answer_records`：答题记录——学习者 ID、题目快照（ID/题面/知识点/难度档）、作答、对错、时间。**学习者的掌握度与难度档都由它推演，不另存状态。**
 - `generated_questions`：变式题缓存——按（知识点, 难度档, 档内第几题）唯一，含题面、答案、来源（`llm` / `fallback`）。内容是公共的，学习者之间共享同一道题；缓存是判分不错位的前提（LLM 输出不可复现）。
@@ -158,6 +260,9 @@ SQLite 七张表（`backend/app/db.py`）：
 - `guide_accounts`：指导者账号，与学习者 ID 空间隔离。
 - `guide_learners`：指导者↔学习者绑定关系，按（指导者, 学习者）唯一。
 - `sessions`：两种主体的会话令牌与有效期，30 天过期。
+- `learning_tasks`：**学习任务**——指导者、学习者、**知识点**、题量、截止时间、撤销时间，外加布置那一刻的答题游标（之后同知识点的作答才算任务进度）。进度不落库，每次从答题记录数出来。
+- `guide_messages`：**指导者**留言——指导者、学习者、正文、时间；学习者只读。
+- `agent_traces`：**agent 轨迹 v0**——13 字段（`id`、`ts`、`learner_id`、`agent`、`question_id`、`knowledge_point`、`difficulty`、`attempt`、`outcome`、`degraded_reason`、`provider`、`latency_ms`、`input_kind`、`output_summary`），`(learner_id, id)` 建索引供 `GET /guide/trace` 倒序取。**`agent` 存字符串、不用库枚举**（4 个月后加 `mastery_analysis` / `path_planning` 不改表）；不存 Token 用量（属 #8 完整范围）。
 
 内容骨架是人工整理的 10 个**知识点** / 11 条先修边 / 每点三档参考题与例题：`backend/app/data/knowledge_graph.json`。
 
@@ -165,7 +270,7 @@ SQLite 七张表（`backend/app/db.py`）：
 
 ```bash
 cd backend
-./.venv/Scripts/python.exe -m pytest -q                       # 243 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
+./.venv/Scripts/python.exe -m pytest -q                       # 311 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
 ./.venv/Scripts/python.exe -m mypy --strict app tests
 ./.venv/Scripts/python.exe -m ruff check .
 ./.venv/Scripts/python.exe -m ruff format --check .
@@ -198,6 +303,8 @@ DEEPSEEK_API_KEY=sk-... ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream
 - **账号是轻量实现**：PBKDF2 迭代次数固定、无改密/找回、无 CSRF 令牌（靠 SameSite=Lax + 同源 JSON 请求），面向毕设演示而非公网生产；邀请码只回答「绑定谁」，不是第二重身份认证。
 - **邀请码只给已登录的学习者看**：设置页/账号页在会话成立后才展示；指导者输入错码回 404，不泄露该码对应谁。
 - **口径调整只对真实 provider 有意义**：提示词已要求按人教版术语（如「进位」「退位」「凑十法」）表述，实际效果需用真实 key 人工冒烟，自动化测试只验证提示结构与降级契约。
+- **轨迹只埋 provider 调用边界（+ 出题与 Tutor 兜底行）**：出题与 Tutor 的每次 LLM 调用各记一行，出题降级、Tutor 故障换兜底时各多一行 `provider=fallback`，不是全链路日志；埋点写失败吞掉只计数，极端并发下可能少一行——故完整率按评审前实测报，不假定 100%。不记 Token 用量（属 #8）。
+- **`/guide/trace` 只回答「这次调用发生了什么」**：没有 trace JSON 导出、没有固定种子/预置画像、不做 UI 回放与快照、不做反事实对照——评审包 4 天内明确不做；要更强的可解释性证据须另行立项。
 
 ## 目录结构
 
@@ -219,6 +326,8 @@ backend/
     accounts.py            学习者/指导者账号、绑定关系、会话仓储
     identity.py            学习者身份解析：会话优先，匿名请求头兜底
     account_api.py  guide_api.py    账号端点与 /guide 区
+    task_api.py  message_api.py  tasks.py  guide_messages.py    学习任务与留言
+    agent_traces.py         agent 轨迹埋点（trace v0）：写一行、读时间线
     data/                   config.json、knowledge_graph.json
   tests/                    HTTP 缝隙测试 + 假 provider
 frontend/
@@ -245,7 +354,7 @@ start-dev.sh                一键起前后端
 - [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)、[`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)、[`docs/agents/domain.md`](docs/agents/domain.md)：agent 协作与工单约定
 - `AGENTS.md`：仓库级协作约定（工单走 GitHub Issues）
 - GitHub Issues（https://github.com/Yanjnc/Adaptive-Learning-MAS/issues）：后续工单的权威载体，认领与关单约定见 `AGENTS.md`
-- `.scratch/adaptive-math-tutor/spec.md`：规格（v2.1，已纳入版本库）；`.scratch/adaptive-math-tutor/issues/01…15-*.md`：本地工单历史档案（01–09 `resolved`，10–15 `needs-triage`；已冻结，不再新增）
+- `.scratch/adaptive-math-tutor/spec.md`：规格（v2.2，已纳入版本库；决策 20 即 trace v0 的埋点契约）；`.scratch/adaptive-math-tutor/issues/01…15-*.md`：本地工单历史档案（01–09 `resolved`，10–15 `needs-triage`；已冻结，不再新增）
 
 ## 演示范围规格验收对照
 

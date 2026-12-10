@@ -8,9 +8,11 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Generator
 from dataclasses import dataclass
 
+from app.agent_traces import TraceContext, record_outcome
 from app.config import load_config
 from app.difficulty import practice_slot
 from app.generated import (
@@ -26,7 +28,7 @@ from app.graph import (
     knowledge_point_order,
     select_knowledge_point,
 )
-from app.mastery import MasteryProfile, analyse
+from app.mastery import MasteryProfile, RecentAttempt, analyse
 from app.models import Difficulty, KnowledgePoint, Question
 from app.providers import LLMProvider
 from app.question_fallback import fallback_draft
@@ -79,10 +81,17 @@ class SolutionLocked(Exception):
 
 @dataclass(frozen=True)
 class PointMastery:
-    """单个知识点的掌握度；None 表示还没练过、没有估计。"""
+    """单个知识点的掌握度与它的口径：None 表示还没练过、没有估计。
+
+    ``sample_sufficient`` 说明这份估计是不是真估计（已练满窗口）；不足时
+    ``mastery`` 只是中性先验。``recent_attempts`` 是窗口里那几题，逐条对错
+    给掌握度面板展示（#13）——前端不再自己写死「阈值 0.8 / 窗口 3」。
+    """
 
     knowledge_point: KnowledgePoint
     mastery: float | None
+    sample_sufficient: bool
+    recent_attempts: list[RecentAttempt]
 
 
 @dataclass(frozen=True)
@@ -148,7 +157,20 @@ class Coordinator:
         generated = get_generated(located.point.id, slot.difficulty, slot.served)
         if generated is None:
             generated = self._generate_and_store(
-                located.point, slot.difficulty, slot.served, config.question_generation_attempts
+                located.point,
+                slot.difficulty,
+                slot.served,
+                config.question_generation_attempts,
+                trace=TraceContext(
+                    agent="question_gen",
+                    learner_id=learner_id,
+                    question_id=generated_question_id(
+                        located.point.id, slot.difficulty, slot.served
+                    ),
+                    knowledge_point=located.point.id,
+                    difficulty=slot.difficulty.value,
+                    input_kind="question_generation",
+                ),
             )
         return Question(
             id=generated.id,
@@ -166,19 +188,35 @@ class Coordinator:
         difficulty: Difficulty,
         slot: int,
         max_attempts: int,
+        trace: TraceContext | None = None,
     ) -> GeneratedQuestion:
         """生成一道通过校验的变式题并落库；LLM 耗尽重试时降级为例题变形。
 
         降级题同样过校验门、同样落库：出题位此后复用这一道，判分不会错位。
         不事后用 LLM 题覆盖已缓存的降级题——取题与提交之间题面变了会判分错位；
         出题位随作答推进，下一个位会重新尝试 LLM，所以降级是逐位、可自愈的。
+
+        ``trace`` 由协调者构造（只有它同时知道学习者与出题位），交给出题智能体
+        在 provider 调用边界记轨迹。降级本身也记一行（#13 D2）：provider=fallback、
+        outcome=degraded，attempt 接在重试序号之后，摘要就是实际下发的降级题面
+        ——时间线不能只有一串失败却没有「最后用了兜底」这一行。
         """
         generator = QuestionGenerator(self._provider, max_attempts=max_attempts)
         try:
-            draft = generator.generate(point, difficulty)
+            draft = generator.generate(point, difficulty, trace=trace)
             source = "llm"
-        except QuestionGenerationError:
+        except QuestionGenerationError as exc:
+            started = time.perf_counter()
             draft = fallback_draft(point, difficulty, slot)
+            record_outcome(
+                trace,
+                attempt=exc.attempts,
+                started=started,
+                provider="fallback",
+                outcome="degraded",
+                degraded_reason=str(exc),
+                output_summary=draft.stem,
+            )
             source = "fallback"
 
         return save_generated(
@@ -258,10 +296,21 @@ class Coordinator:
         else:
             self._save_learner_message(learner_id, point, question, text)
 
+        trace = TraceContext(
+            agent="tutor",
+            learner_id=learner_id,
+            question_id=question.id,
+            knowledge_point=point.id,
+            difficulty=question.difficulty.value,
+            input_kind="tutor_reply",
+        )
         try:
-            reply = Tutor(self._provider).reply(point, question, history, text)
-        except TutorError:
-            reply_text, degraded = fallback_hint(point.example.stem, question.stem), True
+            reply = Tutor(self._provider).reply(point, question, history, text, trace=trace)
+        except TutorError as exc:
+            # 故障兜底行（#13 D2）：与出题兜底同构。Tutor 自己那行只说明「这次调用
+            # 没成」，学习者实际拿到的是这里换上的兜底提示——摘要必须落它。
+            reply_text = self._record_tutor_fallback(trace, point, question, exc)
+            degraded = True
         else:
             reply_text, degraded = reply.text, reply.degraded
 
@@ -311,19 +360,61 @@ class Coordinator:
 
         chunks: list[str] = []
         degraded = False
+        trace = TraceContext(
+            agent="tutor",
+            learner_id=learner_id,
+            question_id=question.id,
+            knowledge_point=point.id,
+            difficulty=question.difficulty.value,
+            input_kind="tutor_stream",
+        )
         try:
-            for chunk in Tutor(self._provider).stream(point, question, history, text):
+            for chunk in Tutor(self._provider).stream(point, question, history, text, trace=trace):
                 chunks.append(chunk)
                 yield chunk
-        except (TutorError, TutorLeak):
-            # 一片都没发出去（provider 故障）或中途泄题，都换成确定性兜底提示：
-            # 前者学习者本来就没看到内容，后者看到的是被截断的半句，都会被告知
-            # 这是备用提示（degraded），前端以 done 里的正文替换已收到的分片。
+        except TutorLeak:
+            # 中途泄题：学习者看到的是被截断的半句，换成确定性兜底提示。这条
+            # 降级行已由 Tutor 在护栏命中处记下（摘要就是兜底提示），这里不再
+            # 补第二行——否则一次答疑在时间线上像是降级了两回。
             degraded = True
             chunks = [fallback_hint(point.example.stem, question.stem)]
             yield chunks[0]
+        except TutorError as exc:
+            # 一片都没发出去（provider 故障）或中途失败：学习者本来就没拿到可用
+            # 回复，同样换成兜底提示，并像出题兜底那样补一行说清「最后用了兜底」。
+            degraded = True
+            chunks = [self._record_tutor_fallback(trace, point, question, exc)]
+            yield chunks[0]
 
         return self._save_tutor_message(learner_id, point, question, "".join(chunks), degraded)
+
+    def _record_tutor_fallback(
+        self,
+        trace: TraceContext,
+        point: KnowledgePointNode,
+        question: Question,
+        exc: TutorError,
+    ) -> str:
+        """Tutor 故障时补记一行兜底轨迹，返回学习者实际收到的兜底提示（#13 D2）。
+
+        与出题兜底行同构：provider=fallback（这是协调者换上的内容，不是一次
+        provider 调用）、outcome=degraded、原因照抄 Tutor 的失败说明；Tutor 只有
+        一次调用（attempt=0），兜底行因此接在它之后记 attempt=1。摘要必须落实际
+        下发的那句提示——只留一行 output_summary="" 的 degraded，指导者看不出
+        学习者最后到底看到了什么。
+        """
+        hint = fallback_hint(point.example.stem, question.stem)
+        started = time.perf_counter()
+        record_outcome(
+            trace,
+            attempt=1,
+            started=started,
+            provider="fallback",
+            outcome="degraded",
+            degraded_reason=str(exc),
+            output_summary=hint,
+        )
+        return hint
 
     def _replay_last_reply(self, history: list[TutorMessage]) -> TutorExchange | None:
         """空消息进来时的幂等：最后一条已是 Tutor 回复就原样返回它，不调 provider。
@@ -403,8 +494,12 @@ class Coordinator:
     def progress(self, learner_id: str) -> LearningProgress:
         """诊断→规划，汇报学习者当前在图谱上的位置与各知识点掌握度。"""
         located = self._locate(learner_id)
-        threshold = load_config().mastery_threshold
-        mastered = sum(1 for estimate in located.profile.mastery.values() if estimate >= threshold)
+        config = load_config()
+        mastered = sum(
+            1
+            for estimate in located.profile.mastery.values()
+            if estimate >= config.mastery_threshold
+        )
         return LearningProgress(
             knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),
             mastered_points=mastered,
@@ -414,6 +509,10 @@ class Coordinator:
                 PointMastery(
                     knowledge_point=KnowledgePoint(id=known.id, name=known.name),
                     mastery=located.profile.displayed_mastery(known.id),
+                    sample_sufficient=located.profile.enough_evidence[known.id],
+                    recent_attempts=located.profile.recent_attempts(
+                        known.id, config.mastery_window_size
+                    ),
                 )
                 for known in self._graph.knowledge_points
             ],

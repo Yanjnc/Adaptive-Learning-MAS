@@ -41,6 +41,11 @@ class ReferenceVariantProvider(LLMProvider):
         self.calls: list[LLMRequest] = []
         self.answers: dict[str, int] = {}
 
+    @property
+    def provider_name(self) -> str:
+        """轨迹埋点的 provider 字段（#13）：测试替身如实叫 scripted。"""
+        return "scripted"
+
     def complete(self, request: LLMRequest) -> str:
         self.calls.append(request)
         if _TUTOR in request.user:

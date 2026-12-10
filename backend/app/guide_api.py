@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from app.accounts import (
     GUIDE_COOKIE,
@@ -25,10 +25,12 @@ from app.accounts import (
     session_subject,
     unbind_learner,
 )
+from app.agent_traces import traces_for
 from app.coordinator import Coordinator
 from app.identity import set_session_cookie
 from app.records import records_for_learner
 from app.schemas import (
+    AgentTraceOut,
     AnswerRecordOut,
     BoundLearnerOut,
     CredentialsIn,
@@ -156,6 +158,25 @@ def build_guide_router(coordinator: Coordinator) -> APIRouter:
         if not is_bound(guide.id, learner_id):
             raise HTTPException(status_code=404, detail="没有绑定这位学习者")
         return ProgressOut.from_progress(coordinator.progress(learner_id))
+
+    @router.get("/trace", response_model=list[AgentTraceOut])
+    def guide_traces(
+        limit: int = Query(default=50, ge=1, le=500),
+        learner_id: str | None = None,
+        guide: GuideAccount = GUIDE,
+    ) -> list[AgentTraceOut]:
+        """agent 轨迹时间线（#13）：新行在前，只读，导师评审用。
+
+        ``limit`` 默认 50；``learner_id`` 缺省看全部学习者的轨迹（总览），
+        指定了就只看这一位，且必须是已绑定的（与 /learners/{id}/progress
+        同一口径），否则 404——轨迹跟进度一样，不跨过绑定关系看别人。
+        """
+        if learner_id and not is_bound(guide.id, learner_id):
+            raise HTTPException(status_code=404, detail="没有绑定这位学习者")
+        return [
+            AgentTraceOut.from_trace(trace)
+            for trace in traces_for(limit=limit, learner_id=learner_id)
+        ]
 
     @router.get("/learners/{learner_id}/answers", response_model=list[AnswerRecordOut])
     def learner_answers(

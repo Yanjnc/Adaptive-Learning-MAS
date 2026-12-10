@@ -51,3 +51,8 @@ class LLMProvider(ABC):
         「可增量追加的文本片段」，不能假设分片本身是完整句子。
         """
         yield self.complete(request)
+
+    @property
+    def provider_name(self) -> str:
+        """实现标识（轨迹埋点的 provider 字段，#13）：子类覆盖为稳定名称。"""
+        return "unknown"

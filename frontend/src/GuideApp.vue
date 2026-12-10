@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 
-import { MASTERY_THRESHOLD, masteryPercent, type AnswerRecord, type Progress } from './api'
+import { masteryPercent, type AnswerRecord, type Progress } from './api'
 import {
   bindLearner,
   fetchGuideProgress,
@@ -15,6 +15,7 @@ import {
   type BoundLearner,
 } from './auth'
 import { fetchLearnerAnswers } from './guide'
+import GuideJudgeView from './views/guide/GuideJudgeView.vue'
 import GuideMessagesView from './views/guide/GuideMessagesView.vue'
 import GuideTasksView from './views/guide/GuideTasksView.vue'
 import { ApiError } from './http'
@@ -22,7 +23,7 @@ import { formatMoment } from './time'
 
 const emit = defineEmits<{ back: [] }>()
 
-const page = ref<'overview' | 'tasks' | 'messages' | 'system'>('overview')
+const page = ref<'overview' | 'tasks' | 'messages' | 'judge' | 'system'>('overview')
 const inviteCode = ref('')
 const learners = ref<BoundLearner[]>([])
 const selected = ref<Progress | null>(null)
@@ -35,11 +36,12 @@ const regPassword = ref('')
 const loginName = ref('')
 const loginPassword = ref('')
 
-/** 顶栏页名：教学组三页 + 系统组。 */
+/** 顶栏页名：教学组三页 + 评审组 + 系统组。 */
 const TITLES: Record<typeof page.value, string> = {
   overview: '总览',
   tasks: '任务',
   messages: '留言',
+  judge: '评委区',
   system: '系统工具',
 }
 
@@ -172,6 +174,16 @@ onMounted(() => {
         >
           <span class="ic">💬</span><span class="side-text">留言</span>
         </button>
+        <div class="group-title side-text">评审组</div>
+        <!-- 评委区只在这里出现：它在 GuideApp 内，普通学习者端（appMode 外）看不到入口。 -->
+        <button
+          class="side-item"
+          :class="{ active: page === 'judge' }"
+          type="button"
+          @click="page = 'judge'"
+        >
+          <span class="ic">🔬</span><span class="side-text">评委区</span>
+        </button>
         <div class="group-title side-text">系统组</div>
         <button
           class="side-item"
@@ -243,7 +255,7 @@ onMounted(() => {
                 <span class="name">{{ item.knowledge_point.name }}</span>
                 <span class="bar">
                   <i :style="{ width: `${item.mastery === null ? 0 : masteryPercent(item.mastery)}%` }"></i>
-                  <span class="mark" :style="{ left: `${MASTERY_THRESHOLD * 100}%` }"></span>
+                  <span class="mark" :style="{ left: `${item.threshold * 100}%` }"></span>
                 </span>
                 <span class="tiny">{{ item.mastery === null ? '未练' : `${masteryPercent(item.mastery)}%` }}</span>
               </div>
@@ -278,6 +290,7 @@ onMounted(() => {
 
         <GuideTasksView v-else-if="page === 'tasks'" :learners="learners" />
         <GuideMessagesView v-else-if="page === 'messages'" :learners="learners" />
+        <GuideJudgeView v-else-if="page === 'judge'" :learners="learners" />
 
         <section v-else class="placeholder">
           <div class="page-title">系统工具</div>

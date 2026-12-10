@@ -5,7 +5,7 @@
  * 的变化原因不同。请求本身仍走同一个 `apiRequest`，错误形状两端一致。
  */
 
-import type { AnswerRecord, GuideMessage, KnowledgeGraph, Task } from './api'
+import type { AnswerRecord, Difficulty, GuideMessage, KnowledgeGraph, Task } from './api'
 import type { BoundLearner } from './auth'
 import { apiRequest } from './http'
 
@@ -74,6 +74,47 @@ export async function sendGuideMessage(learnerId: string, text: string): Promise
 
 export async function fetchLearnerAnswers(learnerId: string): Promise<AnswerRecord[]> {
   return apiRequest<AnswerRecord[]>(`/guide/learners/${encodeURIComponent(learnerId)}/answers`)
+}
+
+/**
+ * 一行 agent 轨迹：trace schema v0 的 13 字段（issue #13 锁定契约）。
+ *
+ * 前端只读渲染，零拼装——`output_summary` 由后端生成、`degraded_reason` 在
+ * outcome=degraded 时必填，界面不补全也不改写，否则「可解释性」的证据就掺了假。
+ * `knowledge_point` 是知识点 ID 而非名称，显示名称要拿知识图谱端点去换。
+ */
+export interface AgentTrace {
+  id: number
+  /** 落库时间（UTC ISO）；后端按它倒序下发。 */
+  ts: string
+  learner_id: string
+  /** v0 只有 question_gen / tutor 两种取值，用字符串而非枚举。 */
+  agent: string
+  question_id: string
+  knowledge_point: string
+  difficulty: Difficulty
+  /** 重试序号，0 起。 */
+  attempt: number
+  /** ok / degraded / failed。 */
+  outcome: string
+  degraded_reason: string | null
+  /** deepseek / fallback / missing_key。 */
+  provider: string
+  latency_ms: number
+  /** 这次调用吃的是什么输入，如 question_generation / tutor_reply。 */
+  input_kind: string
+  output_summary: string
+}
+
+/**
+ * 取 agent 轨迹时间线；`learnerId` 为 null 时看全部学习者（总览）。
+ *
+ * 后端默认 limit=50 且已按 ts 倒序——时间线是「刚才发生了什么」，不是完整台账，
+ * 所以前端不再分页、也不重排。
+ */
+export async function loadAgentTraces(learnerId: string | null): Promise<AgentTrace[]> {
+  const query = learnerId === null ? '' : `?learner_id=${encodeURIComponent(learnerId)}`
+  return apiRequest<AgentTrace[]>(`/guide/trace${query}`)
 }
 
 /**

@@ -6,6 +6,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.agent_traces import AgentTrace
+from app.config import load_config
 from app.coordinator import LearningProgress, TutorExchange
 from app.guide_messages import MAX_MESSAGE_CHARS, GuideMessage
 from app.models import AnswerRecord, Difficulty, Question
@@ -50,11 +52,29 @@ class CurrentExampleOut(BaseModel):
     explanation: str
 
 
+class RecentAttemptOut(BaseModel):
+    """滑动窗口里的一次作答：逐条对错与时间，掌握度面板按条渲染（#13）。"""
+
+    question_id: str
+    correct: bool
+    ts: str
+
+
 class MasteryOut(BaseModel):
-    """单个知识点的掌握度：0.0–1.0 的滑动窗口正确率；null 表示还没练过、没有估计。"""
+    """单个知识点的掌握度连同它的估计口径。
+
+    先验、达标阈值、窗口大小都由后端随行下发（权威值在 config.json）——前端
+    不再写死 0.8/3，改配置一处生效（#13 D1）。``mastery`` 为 null 表示还没
+    练过、没有估计；``sample_sufficient=False`` 时它只是中性先验。
+    """
 
     knowledge_point: KnowledgePointOut
     mastery: float | None
+    prior: float
+    threshold: float
+    window_size: int
+    sample_sufficient: bool
+    recent_attempts: list[RecentAttemptOut]
 
 
 class ProgressOut(BaseModel):
@@ -69,6 +89,7 @@ class ProgressOut(BaseModel):
 
     @classmethod
     def from_progress(cls, progress: LearningProgress) -> ProgressOut:
+        config = load_config()
         return cls(
             knowledge_point=KnowledgePointOut(
                 id=progress.knowledge_point.id,
@@ -84,6 +105,18 @@ class ProgressOut(BaseModel):
                         name=entry.knowledge_point.name,
                     ),
                     mastery=entry.mastery,
+                    prior=config.neutral_prior_mastery,
+                    threshold=config.mastery_threshold,
+                    window_size=config.mastery_window_size,
+                    sample_sufficient=entry.sample_sufficient,
+                    recent_attempts=[
+                        RecentAttemptOut(
+                            question_id=attempt.question_id,
+                            correct=attempt.correct,
+                            ts=attempt.ts,
+                        )
+                        for attempt in entry.recent_attempts
+                    ],
                 )
                 for entry in progress.mastery
             ],
@@ -263,6 +296,53 @@ class BoundLearnerOut(BaseModel):
     current_knowledge_point: KnowledgePointOut
     mastered_points: int
     total_points: int
+
+
+# —— agent 轨迹（#13 导师评审包 D1）——
+
+
+class AgentTraceOut(BaseModel):
+    """一行 agent 轨迹：trace schema v0 的 13 字段契约，指导者端只读下发。
+
+    字段即 issue #13 的锁定契约；``knowledge_point``/``difficulty`` 是字符串
+    ID 与档位值，前端要显示名称时拿图谱端点的数据来拼，轨迹行本身不冗余存。
+    """
+
+    id: int
+    ts: str
+    learner_id: str
+    agent: str
+    question_id: str
+    knowledge_point: str
+    difficulty: str
+    attempt: int
+    outcome: str
+    degraded_reason: str | None
+    provider: str
+    latency_ms: int
+    input_kind: str
+    output_summary: str
+
+    @classmethod
+    def from_trace(cls, trace: AgentTrace) -> AgentTraceOut:
+        if trace.id is None:
+            raise ValueError("轨迹尚未落库、没有 ID：/guide/trace 只下发已落库的行")
+        return cls(
+            id=trace.id,
+            ts=trace.ts,
+            learner_id=trace.context.learner_id,
+            agent=trace.context.agent,
+            question_id=trace.context.question_id,
+            knowledge_point=trace.context.knowledge_point,
+            difficulty=trace.context.difficulty,
+            attempt=trace.attempt,
+            outcome=trace.outcome,
+            degraded_reason=trace.degraded_reason,
+            provider=trace.provider,
+            latency_ms=trace.latency_ms,
+            input_kind=trace.context.input_kind,
+            output_summary=trace.output_summary,
+        )
 
 
 # —— 学习任务与留言（#7）——

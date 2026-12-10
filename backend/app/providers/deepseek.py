@@ -45,6 +45,10 @@ class DeepSeekProvider(LLMProvider):
         self._timeout = timeout
         self._transport = transport
 
+    @property
+    def provider_name(self) -> str:
+        return "deepseek"
+
     def complete(self, request: LLMRequest) -> str:
         payload = self._payload(request, stream=False)
         headers = {"Authorization": f"Bearer {self._api_key}"}
