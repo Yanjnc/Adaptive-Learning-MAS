@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from app import system_log
 from app.agent_traces import TraceContext, record_outcome
-from app.config import load_config
+from app.config import AppConfig, load_config
 from app.difficulty import practice_slot
 from app.generated import (
     GeneratedQuestion,
@@ -22,6 +22,7 @@ from app.generated import (
     get_generated,
     get_generated_by_id,
     save_generated,
+    slot_of,
 )
 from app.graph import (
     KnowledgeGraph,
@@ -30,7 +31,7 @@ from app.graph import (
     select_knowledge_point,
 )
 from app.mastery import MasteryProfile, RecentAttempt, analyse
-from app.models import Difficulty, KnowledgePoint, Question
+from app.models import AnswerRecord, Difficulty, KnowledgePoint, Question
 from app.providers import LLMProvider
 from app.question_fallback import fallback_draft
 from app.question_generation import QuestionGenerationError, QuestionGenerator
@@ -48,6 +49,18 @@ class TutorExchange:
     degraded: bool
 
 
+@dataclass(frozen=True)
+class SubmissionResult:
+    """一次判分的结果：对错，以及答对时随判分一起公布的解题步骤。
+
+    答错时 ``solution`` 为 None——反馈块不推送答案，学习者要自己点「看步骤」
+    才按题取回（spec 实现决策 19）。步骤与引导分属两处，互不覆盖。
+    """
+
+    correct: bool
+    solution: str | None
+
+
 class QuestionMoved(Exception):
     """提交指向的题已经不是当前题：上一次作答已把出题位推走（连点、双标签页、旧页面）。
 
@@ -58,6 +71,14 @@ class QuestionMoved(Exception):
 
 class UnknownQuestion(Exception):
     """答疑指向的题目不存在：ID 拼错，或库被换过（换了库，旧题快照也就没了）。"""
+
+
+class SolutionLocked(Exception):
+    """学习者还没作答这道题就请求解题步骤：先自己算，答错再看步骤。
+
+    这不是「题不存在」，但同样回 404：不让未作答者凭一个猜到的/别处看到的
+    题目 ID 绕过「先自己算」直接拿答案。
+    """
 
 
 @dataclass(frozen=True)
@@ -131,28 +152,20 @@ class Coordinator:
         变式题按出题位缓存：先查缓存，没有再调出题智能体生成、过校验门、落库。
         协调者本身不存会话状态，缓存的是内容而非学习者进度，所以同一出题位
         任何学习者拿到的都是同一道题，而掌握度与档位仍由答题记录推演。
+
+        被指导者屏蔽的题不再出（#8 A）：**屏蔽不是删行，而是让该出题位不再被
+        选中**——题与审核记录都留着，指导者能改主意，审核页也还看得见它。命中
+        屏蔽位就顺延到档内下一个题位继续查；没缓存的位置照常现场生成，新生成的
+        题是待审核（pending），所以顺延必然终止。``submit_answer`` 调的也是这个
+        函数，「看到的那道题」与「判分的那道题」因此仍是同一道。
         """
         located = self._locate(learner_id)
         config = load_config()
-        slot = practice_slot(located.profile.answers_for(located.point.id), config)
-        generated = get_generated(located.point.id, slot.difficulty, slot.served)
-        if generated is None:
-            generated = self._generate_and_store(
-                located.point,
-                slot.difficulty,
-                slot.served,
-                config.question_generation_attempts,
-                trace=TraceContext(
-                    agent="question_gen",
-                    learner_id=learner_id,
-                    question_id=generated_question_id(
-                        located.point.id, slot.difficulty, slot.served
-                    ),
-                    knowledge_point=located.point.id,
-                    difficulty=slot.difficulty.value,
-                    input_kind="question_generation",
-                ),
-            )
+        answers = located.profile.answers_for(located.point.id)
+        slot = practice_slot(answers, config)
+        generated = self._servable_generated(
+            located.point, slot.difficulty, slot.served, answers, config, learner_id
+        )
         return Question(
             id=generated.id,
             knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),
@@ -160,7 +173,49 @@ class Coordinator:
             answer=generated.answer,
             difficulty=generated.difficulty,
             degraded=generated.source == "fallback",
+            solution=generated.solution,
         )
+
+    def _servable_generated(
+        self,
+        point: KnowledgePointNode,
+        difficulty: Difficulty,
+        served: int,
+        answers: list[AnswerRecord],
+        config: AppConfig,
+        learner_id: str,
+    ) -> GeneratedQuestion:
+        """从当前出题位往后找第一道可出的题，被屏蔽的位与已做过的位都跳过。
+
+        - 屏蔽位跳过：指导者否掉的题不能再给任何学习者看到（#8 A）。
+        - 已做过的位跳过：顺延出题后，学习者的作答数（``served``）与被顺延到的
+          题位不再一一对应——答完 slot 1 之后 ``served`` 才到 1，若不再跳过就会
+          把刚做过的 slot 1 再发一遍。答题记录里的题号是判断「做过没有」的唯一
+          事实，不另存「已发过」计数。
+        """
+        answered = _answered_slots(answers, difficulty)
+        candidate = served
+        while True:
+            generated = get_generated(point.id, difficulty, candidate)
+            if generated is None:
+                return self._generate_and_store(
+                    point,
+                    difficulty,
+                    candidate,
+                    config.question_generation_attempts,
+                    trace=TraceContext(
+                        agent="question_gen",
+                        learner_id=learner_id,
+                        question_id=generated_question_id(point.id, difficulty, candidate),
+                        knowledge_point=point.id,
+                        difficulty=difficulty.value,
+                        input_kind="question_generation",
+                    ),
+                )
+            if generated.review_status == "blocked" or candidate in answered:
+                candidate += 1
+                continue
+            return generated
 
     def _generate_and_store(
         self,
@@ -218,16 +273,20 @@ class Coordinator:
                 slot=slot,
                 stem=draft.stem,
                 answer=draft.answer,
+                solution=draft.solution,
                 source=source,
             )
         )
 
-    def submit_answer(self, learner_id: str, question_id: str, answer: str) -> bool:
-        """练习：程序判定对错，答题记录（含难度档）落库；只反馈对错，不公布答案。
+    def submit_answer(self, learner_id: str, question_id: str, answer: str) -> SubmissionResult:
+        """练习：程序判定对错，答题记录（含难度档）落库；答对时一并给出解题步骤。
 
         判分钉在 ``question_id`` 指向的那道题上：它必须就是当前题，否则抛
         ``QuestionMoved`` 且不落记录。重复提交（连点、回车、双标签页、停在旧
         页面作答）因此只会成功一次，也不会把作答记到学习者没见过的题上。
+
+        答对即公布完整步骤（随本次响应返回）；答错只回对错，步骤留到学习者
+        主动「看步骤」时再由 ``reveal_solution`` 取回——不推送、也不扣着不放。
 
         掌握度与难度档不在这里改：下一次诊断会从答题记录重算，达标即换点。
         """
@@ -236,7 +295,26 @@ class Coordinator:
             raise QuestionMoved(f"提交的题 {question_id} 已不是当前题 {question.id}")
         correct = question.is_correct(answer)
         save_answer(learner_id, question, answer, correct)
-        return correct
+        solution = question.solution if correct and question.solution else None
+        return SubmissionResult(correct=correct, solution=solution)
+
+    def reveal_solution(self, learner_id: str, question_id: str) -> str:
+        """按题取回解题步骤：仅限这名学习者已经作答过的题。
+
+        凭 ``question_id`` 回查已生成题（决策 17），找不到即 ``UnknownQuestion``。
+        再核对答题记录里确有这道题——否则学习者可以对着还没做的题直接要答案，
+        把「先自己算一算」的引导绕过去。步骤为空（升级前的旧缓存题）同样视为
+        没有可公布步骤，回 ``UnknownQuestion``，不让界面展示一块空白。
+        """
+        stored = get_generated_by_id(question_id)
+        if stored is None or not stored.solution:
+            raise UnknownQuestion(question_id)
+        answered = any(
+            record.question_id == question_id for record in records_for_learner(learner_id)
+        )
+        if not answered:
+            raise SolutionLocked(question_id)
+        return stored.solution
 
     def ask_tutor(
         self, learner_id: str, message: str | None, question_id: str | None = None
@@ -456,6 +534,7 @@ class Coordinator:
             answer=stored.answer,
             difficulty=stored.difficulty,
             degraded=stored.source == "fallback",
+            solution=stored.solution,
         )
 
     def progress(self, learner_id: str) -> LearningProgress:
@@ -508,3 +587,19 @@ class Coordinator:
             records[-1].knowledge_point.id if records else knowledge_point_order(self._graph)[0]
         )
         return _Location(point=self._points[last_practised], profile=profile, completed=True)
+
+
+def _answered_slots(answers: list[AnswerRecord], difficulty: Difficulty) -> set[int]:
+    """这名学习者在该知识点、该难度档上已经做过哪些出题位。
+
+    只认答题记录里的题目 ID（稳定 ID 里带着出题位）：顺延出题后档内计数与被
+    顺延到的题位会错开，凭计数判断「做过没有」不再可靠。解析不出的 ID 忽略。
+    """
+    slots: set[int] = set()
+    for record in answers:
+        if record.difficulty is not difficulty:
+            continue
+        slot = slot_of(record.question_id)
+        if slot is not None:
+            slots.add(slot)
+    return slots

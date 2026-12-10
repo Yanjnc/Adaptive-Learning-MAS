@@ -43,6 +43,7 @@ class Question(BaseModel):
     answer: int
     difficulty: Difficulty
     degraded: bool = False
+    solution: str = ""
 
     def is_correct(self, submitted: str) -> bool:
         """程序判分：作答是整数且与答案相等才算对；填不了的输入算错，不算服务器错误。"""

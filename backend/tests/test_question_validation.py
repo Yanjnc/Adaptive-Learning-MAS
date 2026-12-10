@@ -9,7 +9,12 @@ from __future__ import annotations
 import pytest
 
 from app.models import Difficulty
-from app.question_validation import DifficultyBand, QuestionInvalid, validate_question
+from app.question_validation import (
+    DifficultyBand,
+    QuestionInvalid,
+    validate_question,
+    validate_solution,
+)
 
 
 def band(
@@ -174,3 +179,64 @@ def test_difficulty_band_rejects_impossible_values(payload: dict[str, object]) -
 def test_band_is_keyed_by_difficulty_in_content() -> None:
     """难度档按三档各配一份：这里只确认枚举键能表示，内容护栏见 test_content。"""
     assert [difficulty.value for difficulty in Difficulty] == ["low", "medium", "high"]
+
+
+# 解题步骤校验门（#12 评审）。期望值一律在测试里写死，不调用被测函数当 oracle：
+# 坏步骤必须拒绝，正当解法必须放行——放行不了会抬高降级率，拒绝不了等于门形同虚设。
+
+
+def test_solution_rejects_restating_the_stem() -> None:
+    """只把题面抄一遍（`?` 还在）没有推导，必须拒绝。"""
+    with pytest.raises(QuestionInvalid, match="复述"):
+        validate_solution("6 + ? = 10", 4, "6 + ? = 10")
+
+
+def test_solution_rejects_derivation_that_contradicts_the_answer() -> None:
+    """`? + 6 = 11` 推出 5，与 answer=4 矛盾——工单禁止与判分矛盾的过程。"""
+    with pytest.raises(QuestionInvalid, match="矛盾"):
+        validate_solution("6 + ? = 10", 4, "? + 6 = 11")
+
+
+def test_solution_rejects_unsupported_unknown_shape() -> None:
+    """未知数不在支持形状（三项加法）里的等式必须拒绝，不能静默跳过。"""
+    with pytest.raises(QuestionInvalid, match="未知数"):
+        validate_solution("6 + ? = 10", 4, "? + 3 + 4 = 99")
+
+
+def test_solution_rejects_answer_that_only_appears_as_an_intermediate() -> None:
+    """答案 8 只在中间出现、最后停在 1，不算算出答案。"""
+    with pytest.raises(QuestionInvalid, match="矛盾"):
+        validate_solution("7 + 1 = ?", 8, "7 + 1 = 8，6 - 5 = 1")
+
+
+def test_solution_rejects_conclusion_wording_beyond_answer_and_result() -> None:
+    """「得数是 9」与 answer=4 矛盾：结论句式要认得出得数/等于。"""
+    with pytest.raises(QuestionInvalid, match="矛盾"):
+        validate_solution("6 + ? = 10", 4, "10 - 6 = 4，得数是 9")
+
+
+def test_solution_accepts_chain_of_equals() -> None:
+    """链式等号 `? = 10 - 6 = 4`：三侧两两相等、终值为 4。"""
+    validate_solution("6 + ? = 10", 4, "? = 10 - 6 = 4")
+
+
+def test_solution_accepts_bridging_through_ten() -> None:
+    """凑十式 `7 + 3 = 10，10 + 2 = 12`：首式从题面的 7 出发，终值为 12。"""
+    validate_solution("7 + 5 = ?", 12, "7 + 3 = 10，10 + 2 = 12")
+
+
+def test_solution_accepts_conclusion_that_matches_the_answer() -> None:
+    """结论句式与判分一致时放行，不误杀。"""
+    validate_solution("6 + ? = 10", 4, "10 - 6 = 4，得数是 4")
+
+
+def test_solution_rejects_empty_text() -> None:
+    """空白步骤没有可核对的内容，拒绝。"""
+    with pytest.raises(QuestionInvalid, match="为空"):
+        validate_solution("6 + ? = 10", 4, "   ")
+
+
+def test_solution_rejects_unparsable_equation() -> None:
+    """捞出来的「等式」解析不了时拒绝，不静默跳过。"""
+    with pytest.raises(QuestionInvalid):
+        validate_solution("6 + ? = 10", 4, "? = 10 - = 4")
