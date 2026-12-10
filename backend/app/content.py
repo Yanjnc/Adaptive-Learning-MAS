@@ -52,6 +52,16 @@ def load_knowledge_graph() -> KnowledgeGraph:
         return baseline
 
 
+def invalidate_graph_cache() -> None:
+    """图谱缓存失效入口（契约 design §4.B 要求提供）。
+
+    本实现刻意不缓存：``load_knowledge_graph`` 每次重读基线 JSON 与扩展边，
+    接受边后 ``coordinator.reload_graph`` 重建自己的快照即可立即生效。
+    因而这里没有缓存可失效，保留空操作只为契约接口完整——将来若加缓存，
+    只需在这里清掉它，调用方无需改动。
+    """
+
+
 def _extra_edges(baseline: KnowledgeGraph) -> list[dict[str, str]]:
     """读出可合并的扩展边：两端都在基线图谱里、不是自环、不与基线重复。"""
     known = {point.id for point in baseline.knowledge_points}

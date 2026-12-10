@@ -18,6 +18,7 @@ from typing import Any, cast
 import pytest
 from fastapi.testclient import TestClient
 
+from app import content
 from app.corpus import UnreadableDocument, extract_text
 from app.db import database_path
 from app.main import create_app
@@ -324,6 +325,21 @@ def test_accept_edge_applies_to_graph_immediately(guide_client: TestClient) -> N
     assert result["status"] == "accepted"
     assert result["needs_graph_refresh"] is True
     assert new_edge in graph_edges(guide_client)
+
+
+def test_invalidate_graph_cache_keeps_accepted_edges_visible(guide_client: TestClient) -> None:
+    """契约要求提供 content.invalidate_graph_cache()（design §4.B）。
+
+    本实现刻意不缓存图谱（每次重读 JSON + 几行边），失效入口是空操作；
+    调用它之后，刚接受的边仍必须即时可见，不能因此退回旧图。
+    """
+    upload_id = upload_ok(guide_client)["upload_id"]
+    edge = by_kind(drafts_of(guide_client, upload_id), "edge")[0]
+    assert accept(guide_client, edge["id"]).json()["needs_graph_refresh"] is True
+
+    content.invalidate_graph_cache()
+
+    assert ("add-within-10", "mixed-within-20") in graph_edges(guide_client)
 
 
 def test_accept_edge_with_reversed_direction_reports_cycle(db_path: Path) -> None:
