@@ -2,8 +2,9 @@
 
 答对即公布完整步骤；答错只给对错、不泄露答案，学习者主动「看步骤」才按题
 取回——且只有已经作答过这道题的本人能取回。步骤与答案自洽不靠肉眼，用与
-出题同一道校验门 ``validate_solution`` 断言。全部经 HTTP 缝隙驱动，LLM 由
-脚本化假 provider 提供，不联网。
+出题同一道校验门 ``validate_solution`` 断言；校验门本身的坏输入/正当代价见
+``test_question_validation``，那里的期望值是写死的数字，不拿被测函数当 oracle。
+全部经 HTTP 缝隙驱动，LLM 由脚本化假 provider 提供，不联网。
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from independent_answers import solve_stem
 
+from app.db import ensure_schema
 from app.generated import get_generated
 from app.main import create_app
 from app.models import Difficulty
@@ -27,10 +29,22 @@ OTHER_HEADERS = {"X-Learner-Id": "learner-b"}
 QUESTION = json.dumps(
     {"stem": "2 + 5 = ?", "answer": 7, "solution": "2 + 5 = 7"}, ensure_ascii=False
 )
+# 答错后出题位推进，答疑定位当前题时会为新题位再出一题。
+EASIER = json.dumps({"stem": "1 + 4 = ?", "answer": 5, "solution": "1 + 4 = 5"}, ensure_ascii=False)
 # 题面与答案都合法，只有步骤与答案矛盾：校验门必须拒绝它，退回降级题。
 CONTRADICTORY_SOLUTION = json.dumps(
     {"stem": "2 + 5 = ?", "answer": 7, "solution": "2 + 5 = 8"}, ensure_ascii=False
 )
+# 步骤只是把题面抄一遍（`?` 还在），没有任何推导：同样必须被拒。
+RESTATING_SOLUTION = json.dumps(
+    {"stem": "2 + 5 = ?", "answer": 7, "solution": "2 + 5 = ?"}, ensure_ascii=False
+)
+# 推导自相矛盾：`? = 10 - 6 = 5` 算出的 5 与 answer=4 对不上。
+CONTRADICTORY_DERIVATION = json.dumps(
+    {"stem": "6 + ? = 10", "answer": 4, "solution": "? = 10 - 6 = 5"}, ensure_ascii=False
+)
+# Tutor 的引导模板：指向题目与例题、问一个小问题，既不说答案也不报步骤。
+GUIDANCE = "先看看这道题 2 + 5 = ?，你觉得第一步该先算什么？"
 
 
 def test_correct_answer_publishes_a_self_consistent_solution(db_path: Path) -> None:
@@ -159,3 +173,97 @@ def test_fallback_question_also_carries_a_solution(db_path: Path) -> None:
     assert question["degraded"] is True
     assert feedback["solution"]
     validate_solution(question["stem"], answer, feedback["solution"])
+
+
+def test_restating_solution_is_rejected_and_degrades(db_path: Path) -> None:
+    """只复述题面的步骤被校验门拒绝：三次重试耗尽后降级为带真实步骤的备用题。"""
+    provider = ScriptedProvider([RESTATING_SOLUTION] * 3)
+
+    with TestClient(create_app(provider=provider)) as client:
+        question = client.get("/api/question", headers=HEADERS).json()
+
+    assert question["degraded"] is True  # 没有推导的步骤没有进入练习流
+    assert len(provider.calls) == 3
+    stored = get_generated("add-within-10", Difficulty.MEDIUM, 0)
+    assert stored is not None and stored.source == "fallback"
+
+
+def test_contradictory_derivation_is_rejected_and_degrades(db_path: Path) -> None:
+    """推导与判分答案矛盾的步骤被拒（`? = 10 - 6 = 5` 对 answer=4），退回备用题。"""
+    provider = ScriptedProvider([CONTRADICTORY_DERIVATION] * 3)
+
+    with TestClient(create_app(provider=provider)) as client:
+        question = client.get("/api/question", headers=HEADERS).json()
+
+    assert question["degraded"] is True
+    assert len(provider.calls) == 3
+    stored = get_generated("add-within-10", Difficulty.MEDIUM, 0)
+    assert stored is not None and stored.source == "fallback"
+
+
+def test_tutor_never_reveals_the_solution_or_the_answer(db_path: Path) -> None:
+    """答错后 Tutor 的非流式回复、流式 done.text 与历史都不含步骤与「答案是 7」。"""
+    provider = ScriptedProvider([QUESTION, EASIER, GUIDANCE, GUIDANCE], chunk_size=4)
+
+    with TestClient(create_app(provider=provider)) as client:
+        question = client.get("/api/question", headers=HEADERS).json()
+        wrong = solve_stem(question["stem"]) + 1
+        feedback = client.post(
+            "/api/answers",
+            headers=HEADERS,
+            json={"question_id": question["id"], "answer": str(wrong)},
+        ).json()
+        asked = client.post("/api/tutor", headers=HEADERS, json={"question_id": question["id"]})
+        streamed = client.post(
+            "/api/tutor/stream",
+            headers=HEADERS,
+            json={"question_id": question["id"], "message": "我卡住了"},
+        )
+        history = client.get(
+            "/api/tutor", headers=HEADERS, params={"question_id": question["id"]}
+        ).json()
+
+    assert feedback == {"correct": False}
+    texts = [asked.json()["reply"], _done_text(streamed.text)]
+    texts.extend(message["text"] for message in history)
+    for text in texts:
+        assert "2 + 5 = 7" not in text  # 步骤原文
+        assert "答案是 7" not in text  # 结论句
+
+
+def test_old_cached_question_answered_correctly_has_no_solution(db_path: Path) -> None:
+    """升级前存下的题（solution=''）答对：只回 {"correct": true}，取步骤回 404。"""
+    ensure_schema()
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO generated_questions "
+            "(question_id, knowledge_point_id, difficulty, slot, stem, answer, solution, source) "
+            "VALUES ('gen:add-within-10:medium:0', 'add-within-10', 'medium', 0, "
+            "'2 + 3 = ?', 5, '', 'llm')"
+        )
+
+    # 旧题已在缓存里：取题不该再调 provider（脚本为空，调了就会炸）。
+    provider = ScriptedProvider([])
+
+    with TestClient(create_app(provider=provider)) as client:
+        question = client.get("/api/question", headers=HEADERS).json()
+        feedback = client.post(
+            "/api/answers", headers=HEADERS, json={"question_id": question["id"], "answer": "5"}
+        )
+        revealed = client.get(f"/api/questions/{question['id']}/solution", headers=HEADERS)
+
+    assert question["id"] == "gen:add-within-10:medium:0"
+    assert feedback.json() == {"correct": True}  # 没有 solution 字段，不假装有讲解
+    assert revealed.status_code == 404
+    assert revealed.json() == {"detail": "找不到这道题"}
+    assert provider.calls == []
+
+
+def _done_text(body: str) -> str:
+    """从 SSE 响应体里取 ``done`` 事件的正文；没有收尾事件即测试失败。"""
+    for block in body.split("\n\n"):
+        if block.startswith("event: done\n"):
+            data = block.split("data: ", 1)[1]
+            payload = json.loads(data)
+            return str(payload["text"])
+    raise AssertionError(f"流式响应里没有 done 事件: {body!r}")

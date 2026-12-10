@@ -182,12 +182,15 @@ def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:
 
     ALTER TABLE 的 DEFAULT 只收字面量，不能绑参数，所以这里把枚举值插进 DDL。
     """
-    columns = {row["name"] for row in connection.execute("PRAGMA table_info(answer_records)")}
-    if "difficulty" not in columns:
-        connection.execute(
+    _add_column_if_missing(
+        connection,
+        table="answer_records",
+        column="difficulty",
+        ddl=(
             "ALTER TABLE answer_records ADD COLUMN difficulty TEXT NOT NULL "
             f"DEFAULT '{Difficulty.MEDIUM.value}'"
-        )
+        ),
+    )
 
 
 def _add_solution_column_to_old_table(connection: sqlite3.Connection) -> None:
@@ -199,8 +202,23 @@ def _add_solution_column_to_old_table(connection: sqlite3.Connection) -> None:
     空串当作「没有可公布的步骤」，不假装有一份空讲解。这个默认只服务升级，
     不参与新题的业务语义。
     """
-    columns = {row["name"] for row in connection.execute("PRAGMA table_info(generated_questions)")}
-    if "solution" not in columns:
-        connection.execute(
-            "ALTER TABLE generated_questions ADD COLUMN solution TEXT NOT NULL DEFAULT ''"
-        )
+    _add_column_if_missing(
+        connection,
+        table="generated_questions",
+        column="solution",
+        ddl="ALTER TABLE generated_questions ADD COLUMN solution TEXT NOT NULL DEFAULT ''",
+    )
+
+
+def _add_column_if_missing(
+    connection: sqlite3.Connection, *, table: str, column: str, ddl: str
+) -> None:
+    """老库升级：表里没有这一列才执行 ``ALTER TABLE``。
+
+    两处升级（答题记录的难度列、变式题的解题步骤列）都走这一份判断，列名与
+    具体 DDL 由调用方给——DDL 必须自带默认值，因为 SQLite 的 ADD COLUMN 在
+    声明 NOT NULL 时要求字面量默认值。
+    """
+    columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+    if column not in columns:
+        connection.execute(ddl)

@@ -45,7 +45,11 @@ interface TutorMessage {
   created_at: string
 }
 
-/** 刚提交那一题的快照，供反馈详情块使用；不含答案与解题步骤（spec 实现决策 14）。 */
+/**
+ * 刚提交那一题的快照：反馈详情块显示题面与学习者自己的作答，`id` 供答错后
+ * 「看步骤」按题取回。这里不存正确答案——解题步骤另起一块，答对随判分直接
+ * 展开、答错点击「看步骤」才取回。
+ */
 interface LastAnswered {
   id: string
   stem: string
@@ -72,6 +76,12 @@ const DEGRADED_NOTES = {
   tutor: 'AI 讲解暂时连不上，先给你一条备用提示。',
 } as const
 
+/**
+ * 升级前存下的旧题没有解题步骤（`generated_questions.solution` 为空串）：答对了
+ * 也讲不了步骤，就如实说明，不假装有一份讲解。下一道新题会带步骤。
+ */
+const OLD_QUESTION_NOTE = '这道题是升级前存下的，没有留下解题步骤；下一道新题会带步骤。'
+
 const learnerId = getLearnerId()
 const question = ref<Question | null>(null)
 const example = ref<Example | null>(null)
@@ -94,6 +104,8 @@ const answer = ref('')
 const lastAnswered = ref<LastAnswered | null>(null)
 /** 当前展示的解题步骤：答对时随判分直接填入；答错时为空，点「看步骤」才取回。 */
 const revealedSolution = ref('')
+/** 答对了但后端没有步骤（升级前的旧缓存题）：显示一条如实说明，而不是空白。 */
+const solutionMissing = ref(false)
 const solutionBusy = ref(false)
 const solutionError = ref('')
 const error = ref('')
@@ -303,8 +315,10 @@ async function submitAnswer(): Promise<void> {
       correct: feedback.correct,
     }
     // 答对即公布：判分响应已带步骤，直接展开；答错时清空，只留「看步骤」入口。
+    // 升级前的旧缓存题没有步骤：答对了也取不到，诚实提示，不显示空白块。
     solutionError.value = ''
     revealedSolution.value = feedback.correct ? (feedback.solution ?? '') : ''
+    solutionMissing.value = feedback.correct && !feedback.solution
     answer.value = ''
     exampleOpen.value = false
     // 掌握度与难度档刚被更新：取下一道题，进度视图跟着刷新。
@@ -329,9 +343,10 @@ async function revealSolution(questionId: string): Promise<void> {
   try {
     revealedSolution.value = await fetchSolution(learnerId, questionId)
   } catch (caught) {
-    // 404 说明这道题没被这名学习者作答过（或已换了库），说清而不是当网络故障。
+    // 404 有两种语义（还没作答 / 题不存在或旧题没有步骤），后端把话说清了：
+    // 优先显示响应体里的 detail，取不到才退回通用文案。
     if (caught instanceof SolutionError && caught.status === 404) {
-      solutionError.value = '先自己算一算，再来看这道题的步骤吧。'
+      solutionError.value = caught.detail ?? '先自己算一算，再来看这道题的步骤吧。'
     } else {
       solutionError.value = caught instanceof Error ? caught.message : '加载解题步骤失败'
     }
@@ -531,11 +546,15 @@ async function scrollTutorToBottom(): Promise<void> {
         </div>
 
         <!-- 解题步骤独立成块、放在反馈之后：答对时直接展开，答错时点击后才出现；
-             与右栏 Tutor 引导分属两处，步骤不会把引导冲掉（spec 实现决策 19）。 -->
-        <div v-if="lastAnswered && revealedSolution !== ''" class="solution-block">
-          <p class="solution-title">🧮 解题步骤</p>
-          <p class="solution-body kid">{{ revealedSolution }}</p>
+             与右栏 Tutor 引导分属两处，步骤不会把引导冲掉（spec 实现决策 19）。
+             复用 .blk 基础件（边框、圆角、底色），只加左缘强调色作区分（ADR-0002）。 -->
+        <div v-if="lastAnswered && revealedSolution !== ''" class="blk solution-block">
+          <div class="blk-body">
+            <p class="solution-title">🧮 解题步骤</p>
+            <p class="solution-body kid">{{ revealedSolution }}</p>
+          </div>
         </div>
+        <p v-if="solutionMissing" class="degraded-note">{{ OLD_QUESTION_NOTE }}</p>
         <p v-if="solutionError" class="error">{{ solutionError }}</p>
 
         <details class="blk summary-blk">
@@ -648,15 +667,9 @@ async function scrollTutorToBottom(): Promise<void> {
 /* 答错时的「看步骤」入口：动作而非提交，沿用 link-btn 的 ≥44px 触控高度。 */
 .reveal-btn { margin-top: 0.5rem; font-size: var(--meta2); }
 
-/* 解题步骤块：答对直接展开、答错点击后显示；左缘用主操作色区分于引导气泡。 */
-.solution-block {
-  margin: 0.75rem 0;
-  padding: 0.75rem 0.875rem;
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--blue);
-  border-radius: var(--r-lg);
-  background: #fff;
-}
+/* 解题步骤块：边框、圆角、底色全部复用 .blk 基础件，只留一条左缘主操作色
+   区分于引导气泡（ADR-0002 要求复用同一套手写基础件）。 */
+.solution-block { border-left: 3px solid var(--blue); }
 .solution-title { margin: 0 0 0.375rem; font-size: var(--meta2); font-weight: 600; }
 .solution-body { margin: 0; color: var(--text2); white-space: pre-wrap; line-height: 1.7; }
 

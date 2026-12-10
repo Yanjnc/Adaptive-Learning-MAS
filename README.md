@@ -125,7 +125,8 @@ cd frontend && npm ci && npm run dev
 | GET | `/api/knowledge-graph` | 公共内容：知识点、例题、先修边 |
 | GET | `/api/example` | 当前**知识点**的**例题**讲解（练习前可见） |
 | GET | `/api/question` | 当前**知识点**在**当前档**的下一道**变式题**（含 `difficulty`、`degraded`，不含答案） |
-| POST | `/api/answers` | 提交作答（带 `question_id`），立即返回对错；题目已翻页回 **409** 且不落记录；是否换点由协调者按掌握度重新规划 |
+| POST | `/api/answers` | 提交作答（带 `question_id`），立即返回对错；答对时一并带回**解题步骤**，答错不带；题目已翻页回 **409** 且不落记录；是否换点由协调者按掌握度重新规划 |
+| GET | `/api/questions/{question_id}/solution` | 某道题的**解题步骤**（答错后点「看步骤」才请求）；**仅本人已作答的题可取**，未作答、题不存在或旧题没有步骤回 **404** |
 | GET | `/api/answers` | 本人的答题记录（题目快照、难度、对错、时间） |
 | GET | `/api/progress` | 当前在练的知识点、已掌握数、各点掌握度 |
 | POST | `/api/tutor` | 答疑；`message` 为空表示「我答错了，引导我」，`question_id` 指定答疑对象（缺省为当前题） |

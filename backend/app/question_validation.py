@@ -67,12 +67,13 @@ _FULL_WIDTH = str.maketrans(
     {"＋": "+", "－": "-", "−": "-", "＝": "=", "？": "?", "，": ",", "　": " "}
 )
 _EXPR_TOKEN = re.compile(r"\d+|[?+\-]")
-# 解题步骤里的等式候选：左右两边都是数字/运算符/问号组成的连写。用它从一段
-# 中文讲解里捞出所有算式，再交给与题面校验同一套 ``_parse_equation`` 解析。
-_SOLUTION_EQUATION = re.compile(r"[0-9?][0-9?+\-\s]*=\s*[0-9?][0-9?+\- ]*")
+# 解题步骤里的等式候选：数字/运算符/问号组成的连写，允许链式等号
+# （``? = 10 - 6 = 4``）。逗号、换行是步骤之间的分隔，不并进同一条候选，
+# 否则两条相邻等式会被拼成一个解析不了的式子。
+_SOLUTION_EQUATION = re.compile(r"[0-9?][0-9?+\-\t ]*(?:=[0-9?+\-\t ]*)+")
 _SOLUTION_NUMBERS = re.compile(r"\d+")
-# 显式结论（「答案是 7」「结果为 12」）：与算式一样要跟判分答案对得上。
-_SOLUTION_CONCLUSION = re.compile(r"(?:答案|结果)(?:是|为)?\s*[:：]?\s*(\d+)")
+# 显式结论（「答案是 7」「得数是 9」「最后等于 4」）：与算式一样要跟判分答案对得上。
+_SOLUTION_CONCLUSION = re.compile(r"(?:答案|结果|得数|等于)(?:是|为)?\s*[:：]?\s*(\d+)")
 
 
 def validate_question(stem: str, answer: object, band: DifficultyBand) -> None:
@@ -86,11 +87,28 @@ def validate_question(stem: str, answer: object, band: DifficultyBand) -> None:
 
 
 def validate_solution(stem: str, answer: int, solution: str) -> None:
-    """校验解题步骤与答案自洽：每步算式成立、结论等于答案、且确实讲的是这道题。
+    """校验解题步骤与答案自洽：每步成立、链式等号两侧相等、终值等于答案。
 
     步骤是 LLM 输出的一部分，和题面一样不可信：它可能把答案算对却写错中间步骤，
     也可能抄一套别的题的解法。这里重算步骤里出现的每个等式，任何一条算不通、
-    或显式结论与 ``answer`` 矛盾，都判 ``QuestionInvalid``，交由出题循环重试。
+    形状不支持、或最后停在别的数上，都判 ``QuestionInvalid``，交由出题循环重试。
+
+    口径（与出题提示「每一步写成等式、最后一步给出答案」配套）：
+
+    - 链式等号（``? = 10 - 6 = 4``）按相邻两侧两两相等核对，不再因为多个 ``=``
+      整条跳过；
+    - 含 ``?`` 的一侧只允许可反推的形状：``?`` 独占一侧，或「已知 + ?」「? + 已知」
+      另一侧是整数；形状不支持就直接拒绝（fail closed），不再静默放过；
+      推出的值必须等于 ``answer``，与判分矛盾的推导一律判不成立；
+    - 不含 ``?`` 的一侧必须算术成立（左结合求值，中间值不许为负）；
+    - 步骤的**终值**——最后一条等式算出的数，或最后推出来的 ``?``——必须等于
+      ``answer``；答案只在中间结果里出现过不算通过（``7 + 1 = 8，6 - 5 = 1``
+      停在 1，不是说 8）；
+    - 显式结论（「答案 / 结果 / 得数 / 等于 7」）的值同样必须等于 ``answer``；
+    - 只是复述题面不算推导：归一化后步骤里唯一的等式与题面的待求等式相同时拒绝；
+    - 接地判据比「题目里每个数都要出现」更弱但有依据：第一条等式的操作数里至少
+      有一个是题面给出的已知数。凑十式（``7 + 5 = ?`` 写成 ``7 + 3 = 10，10 + 2 = 12``）
+      因此可行，抄一套数值完全不沾边的解法则难以蒙混。
 
     比题面校验更宽的地方是有意为之：步骤里的中间结果不套难度档的数值范围——
     教学讲解常会先凑十、再拆开，中间值越过 band 不代表解法错；这里只守算术与
@@ -103,45 +121,34 @@ def validate_solution(stem: str, answer: int, solution: str) -> None:
     if not text:
         raise QuestionInvalid("解题步骤为空")
 
-    # 步骤必须真的在讲这道题：题目里的每个已知数都要在步骤里出现，否则一套
-    # 答案碰巧相等的别的题的解法也能蒙混过关。
-    stem_numbers = {int(number) for number in _SOLUTION_NUMBERS.findall(stem)}
-    solution_numbers = {int(number) for number in _SOLUTION_NUMBERS.findall(text)}
-    missing = stem_numbers - solution_numbers
-    if missing:
-        raise QuestionInvalid(f"解题步骤与题目不一致: 缺少题目中的数 {sorted(missing)}")
+    # 从中文讲解里捞出算式；每一条捞出来的候选都必须解析得了——解析不了说明
+    # 步骤写坏了，宁可拒绝让出题重试，也不静默跳过一条可能自相矛盾的式子。
+    equations: list[tuple[str, tuple[_Expression, ...]]] = [
+        (raw, _parse_chain(raw))
+        for match in _SOLUTION_EQUATION.finditer(text)
+        if (raw := match.group(0).strip())
+    ]
+    if not equations:
+        raise QuestionInvalid("解题步骤没有可核对的算式")
 
-    results: list[int] = []
-    for match in _SOLUTION_EQUATION.finditer(text):
-        try:
-            equation = _parse_equation(match.group(0).strip())
-        except QuestionInvalid:
-            # 正则从整段中文里捞出来的候选不一定都是合法等式；捞错就跳过，
-            # 真正该拒绝的是「解析成功但算不通」的那些。
-            continue
-        if equation.target:
-            continue
-        assert equation.stated is not None
-        if _has_unknown(equation.expression):
-            derived = _derive_unknown(equation.expression, equation.stated)
-            if derived is not None:
-                results.append(derived)
-            continue
-        computed = _evaluate_arithmetic(equation.expression)
-        if computed != equation.stated:
-            raise QuestionInvalid(f"解题步骤里的算式不成立: {computed} 不等于 {equation.stated}")
-        results.append(equation.stated)
+    # 复述题面不算推导：步骤里只有一条等式、且与题面的待求等式一模一样时拒绝。
+    target = _stem_target(stem)
+    if len(equations) == 1 and target is not None and _compact(equations[0][0]) == target:
+        raise QuestionInvalid("解题步骤只是复述题面: 没有推导过程")
+
+    values = [_chain_value(sides, answer) for _, sides in equations]
+    if not _grounded_in_stem(stem, equations[0][1]):
+        raise QuestionInvalid("解题步骤与题目不一致: 第一步没有用到题目里的数")
+
+    terminal = values[-1]
+    if terminal != answer:
+        raise QuestionInvalid(f"解题步骤的结论与答案矛盾: 步骤算到最后是 {terminal}，应为 {answer}")
 
     for conclusion in _SOLUTION_CONCLUSION.finditer(text):
         if int(conclusion.group(1)) != answer:
             raise QuestionInvalid(
                 f"解题步骤的结论与答案矛盾: 声明 {conclusion.group(1)}，应为 {answer}"
             )
-
-    if not results:
-        raise QuestionInvalid("解题步骤没有可核对的算式")
-    if answer not in results:
-        raise QuestionInvalid(f"解题步骤的结论与答案矛盾: 步骤未算出 {answer}")
 
 
 def _recompute(stem: str, band: DifficultyBand) -> int:
@@ -153,11 +160,11 @@ def _recompute(stem: str, band: DifficultyBand) -> int:
         if equation.target:
             if _has_unknown(equation.expression):
                 raise QuestionInvalid("题面无法解析: 待求表达式不能含未知数")
-            return _evaluate(equation.expression, band)
+            return evaluate(equation.expression, band)
         if not _has_unknown(equation.expression):
             raise QuestionInvalid("题面无法解析: 缺少待求的 ?")
         assert equation.stated is not None
-        return _solve(equation.expression, equation.stated, band)
+        return solve_unknown(equation.expression, equation.stated, band)
 
     if len(equations) != 2:
         raise QuestionInvalid("题面无法解析: 只支持一个或两个等式")
@@ -166,7 +173,7 @@ def _recompute(stem: str, band: DifficultyBand) -> int:
     if given.target or _has_unknown(given.expression):
         raise QuestionInvalid("题面无法解析: 前式必须是已知等式")
     assert given.stated is not None
-    given_value = _evaluate(given.expression, band)
+    given_value = evaluate(given.expression, band)
     if given_value != given.stated:
         raise QuestionInvalid(f"算式不成立: {given_value} 不等于 {given.stated}")
 
@@ -174,7 +181,7 @@ def _recompute(stem: str, band: DifficultyBand) -> int:
         raise QuestionInvalid("题面无法解析: 后式必须以 ? 结尾")
     if _has_unknown(target.expression):
         raise QuestionInvalid("题面无法解析: 后式不能含未知数")
-    return _evaluate(target.expression, band)
+    return evaluate(target.expression, band)
 
 
 def _split_parts(stem: str) -> list[str]:
@@ -242,10 +249,16 @@ def _check_operands(expression: _Expression, band: DifficultyBand) -> None:
             raise QuestionInvalid(f"数值越界: 操作数 {operand} 超过难度档上限 {band.max_operand}")
 
 
-def _evaluate(expression: _Expression, band: DifficultyBand) -> int:
-    """左结合求值，并检查项数、操作数与每个中间/最终结果的范围。"""
-    _check_terms(expression, band)
-    _check_operands(expression, band)
+def evaluate(expression: _Expression, band: DifficultyBand | None = None) -> int:
+    """左结合求值；给了 band 就顺带核对项数、操作数与每个中间/最终结果的范围。
+
+    讲解步骤求值时**不**传 band：先凑十再拆开时中间值会越过档位上限，不代表
+    解法错（见 ``validate_solution``）；档位约束仍由 ``validate_question`` 扣在
+    题面上，所以这里把 band 做成可选参数，而不是复制一份不带检查的求值。
+    """
+    if band is not None:
+        _check_terms(expression, band)
+        _check_operands(expression, band)
 
     first = expression.operands[0]
     assert first is not None
@@ -255,54 +268,102 @@ def _evaluate(expression: _Expression, band: DifficultyBand) -> int:
         value = value + operand if operator == "+" else value - operand
         if value < 0:
             raise QuestionInvalid("算式不成立: 中间结果为负")
-        if value > band.max_result:
+        if band is not None and value > band.max_result:
             raise QuestionInvalid(f"数值越界: 结果 {value} 超过难度档上限 {band.max_result}")
     return value
 
 
-def _evaluate_arithmetic(expression: _Expression) -> int:
-    """只按算术重算左结合表达式，不套难度档：讲解步骤的中间值允许越过 band。"""
-    first = expression.operands[0]
-    assert first is not None
-    value = first
-    for operator, operand in zip(expression.operators, expression.operands[1:], strict=True):
-        assert operand is not None
-        value = value + operand if operator == "+" else value - operand
-        if value < 0:
-            raise QuestionInvalid("解题步骤里的算式不成立: 中间结果为负")
-    return value
+def solve_unknown(expression: _Expression, stated: int, band: DifficultyBand | None = None) -> int:
+    """从「已知数 + 未知数 = 右边整数」反推未知数；形状不支持即拒绝（不返回 None）。
 
-
-def _derive_unknown(expression: _Expression, stated: int) -> int | None:
-    """从「已知数 + 未知数 = 右边整数」反推未知数；不是这种形状返回 None。"""
-    if len(expression.operands) != 2 or expression.operators != ("+",):
-        return None
-    if sum(1 for operand in expression.operands if operand is None) != 1:
-        return None
-    known = next(operand for operand in expression.operands if operand is not None)
-    assert known is not None
-    value = stated - known
-    if value < 0:
-        raise QuestionInvalid("解题步骤里的算式不成立: 未知数为负")
-    return value
-
-
-def _solve(expression: _Expression, stated: int, band: DifficultyBand) -> int:
-    """解两项加法里的未知加数：已知数 + 未知数 = 右边整数。"""
-    _check_terms(expression, band)
-    _check_operands(expression, band)
+    band 给了就按题面口径核对项数、操作数与结果/未知数的上限；讲解侧不传 band，
+    只守形状与算术。两条路径共用这一份反推，避免题面校验与讲解校验各写一遍。
+    """
+    if band is not None:
+        _check_terms(expression, band)
+        _check_operands(expression, band)
 
     unknown_count = sum(1 for operand in expression.operands if operand is None)
     if len(expression.operands) != 2 or expression.operators != ("+",) or unknown_count != 1:
-        raise QuestionInvalid("题面无法解析: 不支持的未知数位置")
+        raise QuestionInvalid("不支持的未知数位置")
 
     known = next(operand for operand in expression.operands if operand is not None)
     assert known is not None
     answer = stated - known
     if answer < 0:
         raise QuestionInvalid("算式不成立: 未知加数为负")
-    if stated > band.max_result:
-        raise QuestionInvalid(f"数值越界: 结果 {stated} 超过难度档上限 {band.max_result}")
-    if answer > band.max_operand:
-        raise QuestionInvalid(f"数值越界: 未知加数 {answer} 超过难度档上限 {band.max_operand}")
+    if band is not None:
+        if stated > band.max_result:
+            raise QuestionInvalid(f"数值越界: 结果 {stated} 超过难度档上限 {band.max_result}")
+        if answer > band.max_operand:
+            raise QuestionInvalid(f"数值越界: 未知加数 {answer} 超过难度档上限 {band.max_operand}")
     return answer
+
+
+def _parse_chain(text: str) -> tuple[_Expression, ...]:
+    """把一条链式等式按 ``=`` 拆成若干侧，每侧交给同一套表达式解析。"""
+    sides = text.split("=")
+    if len(sides) < 2:
+        raise QuestionInvalid(f"解题步骤里的等式无法解析: {text!r}")
+    return tuple(_parse_expression(side) for side in sides)
+
+
+def _compact(text: str) -> str:
+    """去掉所有空白，供「步骤是否只是复述题面」的归一化比较。"""
+    return "".join(text.split())
+
+
+def _stem_target(stem: str) -> str | None:
+    """题面里待求等式的紧凑写法；题面里没有 ``?`` 时返回 None（不构成复述判定）。"""
+    normalized = stem.translate(_FULL_WIDTH)
+    for part in normalized.split(","):
+        if "?" in part:
+            return _compact(part)
+    return None
+
+
+def _grounded_in_stem(stem: str, sides: tuple[_Expression, ...]) -> bool:
+    """第一条等式的操作数里至少有一个是题面给出的已知数。"""
+    stem_numbers = {int(number) for number in _SOLUTION_NUMBERS.findall(stem)}
+    operands = {operand for side in sides for operand in side.operands if operand is not None}
+    return bool(operands & stem_numbers)
+
+
+def _chain_value(sides: tuple[_Expression, ...], answer: int) -> int:
+    """核对一条链式等式「a = b = c」：相邻两侧两两相等，返回这条链公布的值。
+
+    - 不含 ``?`` 的一侧必须算术成立（左结合求值，中间值不许为负）；
+    - 至多一侧含 ``?``，且必须是可反推形状：``?`` 独占一侧，或「已知 + ?」
+      「? + 已知」而其余各侧算得出整数；形状不支持直接拒绝（fail closed），
+      不再像旧实现那样悄悄跳过一整条等式；
+    - 推出的 ``?`` 必须等于 ``answer``——「? + 6 = 11 推出 5」与判分矛盾，
+      正是工单禁止的「与判分矛盾的过程」；
+    - 返回值是这条链公布的那个数：含 ``?`` 时是推出来的未知数，否则是各侧算出
+      的同一个值。步骤的终值取最后一条链的这个数（见 ``validate_solution``）。
+    """
+    known: list[int] = []
+    unknown_side: _Expression | None = None
+    for side in sides:
+        if _has_unknown(side):
+            if unknown_side is not None:
+                raise QuestionInvalid("解题步骤的等式里出现了多个未知数")
+            unknown_side = side
+        else:
+            known.append(evaluate(side))
+
+    if not known:
+        raise QuestionInvalid("解题步骤的等式里没有已知数")
+    value = known[0]
+    if any(other != value for other in known):
+        raise QuestionInvalid("解题步骤的链式等号不成立: 两侧算出的值不一致")
+    if unknown_side is None:
+        return value
+
+    # ``?`` 独占一侧时未知数就是其余各侧的值；否则只接受两项加法里的一个未知数。
+    if len(unknown_side.operands) == 1 and not unknown_side.operators:
+        derived = value
+    else:
+        derived = solve_unknown(unknown_side, value)
+    if derived != answer:
+        raise QuestionInvalid(f"解题步骤的结论与答案矛盾: 推导得 {derived}，应为 {answer}")
+    return derived
