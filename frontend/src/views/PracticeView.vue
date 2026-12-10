@@ -52,6 +52,13 @@ interface LastAnswered {
 
 const emit = defineEmits<{ navigate: [view: 'analytics'] }>()
 
+/**
+ * 沉浸模式（#13 D3）：父级按 URL 的 `?immersive=1` 传进来，本页只做两件事——
+ * 收起「例题讲解」与「看板摘要」两块。题面、作答、反馈、Tutor 对话一律照旧，
+ * 因为录屏要证明的是答题链路真的在用，不是只截一张好看的图。
+ */
+const props = withDefaults(defineProps<{ immersive?: boolean }>(), { immersive: false })
+
 const difficultyLabels: Record<Difficulty, string> = {
   low: '低',
   medium: '中',
@@ -427,7 +434,7 @@ async function scrollTutorToBottom(): Promise<void> {
       <div class="col-main">
         <!-- 折叠用原生 <details> 而非 ADR-0002 原定的 Vue transition：开合与键盘语义浏览器内建，可访问性更好。 -->
         <details
-          v-if="exampleReady && (example || exampleMissing)"
+          v-if="!props.immersive && exampleReady && (example || exampleMissing)"
           class="blk"
           :open="exampleOpen"
           @toggle="onExampleToggle"
@@ -493,7 +500,7 @@ async function scrollTutorToBottom(): Promise<void> {
           </div>
         </div>
 
-        <details class="blk summary-blk">
+        <details v-if="!props.immersive" class="blk summary-blk">
           <summary>📊 看板摘要</summary>
           <div class="blk-body">
             <template v-if="currentEntry !== null && currentMastery !== null">
