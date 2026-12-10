@@ -5,7 +5,7 @@
  * 的变化原因不同。请求本身仍走同一个 `apiRequest`，错误形状两端一致。
  */
 
-import type { AnswerRecord, GuideMessage, KnowledgeGraph, Task } from './api'
+import type { AnswerRecord, Difficulty, GuideMessage, KnowledgeGraph, Task } from './api'
 import type { BoundLearner } from './auth'
 import { apiRequest } from './http'
 
@@ -92,7 +92,7 @@ export interface AgentTrace {
   agent: string
   question_id: string
   knowledge_point: string
-  difficulty: string
+  difficulty: Difficulty
   /** 重试序号，0 起。 */
   attempt: number
   /** ok / degraded / failed。 */
@@ -101,7 +101,7 @@ export interface AgentTrace {
   /** deepseek / fallback / missing_key。 */
   provider: string
   latency_ms: number
-  /** 这次调用吃的是什么输入，如 generate_question / tutor_reply。 */
+  /** 这次调用吃的是什么输入，如 question_generation / tutor_reply。 */
   input_kind: string
   output_summary: string
 }

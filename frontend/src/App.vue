@@ -46,7 +46,7 @@ const collapsed = ref(false)
  * 练习页的两块摘要（看板摘要、例题讲解），只留题面/作答/反馈/Tutor 对话。
  *
  * 只读 URL、不落 localStorage、设置页不加开关：这是给一次录屏用的镜头角度，
- * 不是学习者要长期维护的偏好；默认不带参数即原样，普通用户视图完全不变。
+ * 不是学习者要长期维护的偏好；默认不带参数即原样，学习者默认视图完全不变。
  */
 const immersive = new URLSearchParams(window.location.search).get('immersive') === '1'
 const fontScale = ref<FontScale>(loadFontScale())
