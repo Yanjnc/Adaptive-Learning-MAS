@@ -13,7 +13,7 @@ from collections.abc import Generator
 from dataclasses import dataclass
 
 from app.agent_traces import TraceContext, record_outcome
-from app.config import load_config
+from app.config import AppConfig, load_config
 from app.difficulty import practice_slot
 from app.generated import (
     GeneratedQuestion,
@@ -21,6 +21,7 @@ from app.generated import (
     get_generated,
     get_generated_by_id,
     save_generated,
+    slot_of,
 )
 from app.graph import (
     KnowledgeGraph,
@@ -29,7 +30,7 @@ from app.graph import (
     select_knowledge_point,
 )
 from app.mastery import MasteryProfile, RecentAttempt, analyse
-from app.models import Difficulty, KnowledgePoint, Question
+from app.models import AnswerRecord, Difficulty, KnowledgePoint, Question
 from app.providers import LLMProvider
 from app.question_fallback import fallback_draft
 from app.question_generation import QuestionGenerationError, QuestionGenerator
@@ -130,28 +131,20 @@ class Coordinator:
         变式题按出题位缓存：先查缓存，没有再调出题智能体生成、过校验门、落库。
         协调者本身不存会话状态，缓存的是内容而非学习者进度，所以同一出题位
         任何学习者拿到的都是同一道题，而掌握度与档位仍由答题记录推演。
+
+        被指导者屏蔽的题不再出（#8 A）：**屏蔽不是删行，而是让该出题位不再被
+        选中**——题与审核记录都留着，指导者能改主意，审核页也还看得见它。命中
+        屏蔽位就顺延到档内下一个题位继续查；没缓存的位置照常现场生成，新生成的
+        题是待审核（pending），所以顺延必然终止。``submit_answer`` 调的也是这个
+        函数，「看到的那道题」与「判分的那道题」因此仍是同一道。
         """
         located = self._locate(learner_id)
         config = load_config()
-        slot = practice_slot(located.profile.answers_for(located.point.id), config)
-        generated = get_generated(located.point.id, slot.difficulty, slot.served)
-        if generated is None:
-            generated = self._generate_and_store(
-                located.point,
-                slot.difficulty,
-                slot.served,
-                config.question_generation_attempts,
-                trace=TraceContext(
-                    agent="question_gen",
-                    learner_id=learner_id,
-                    question_id=generated_question_id(
-                        located.point.id, slot.difficulty, slot.served
-                    ),
-                    knowledge_point=located.point.id,
-                    difficulty=slot.difficulty.value,
-                    input_kind="question_generation",
-                ),
-            )
+        answers = located.profile.answers_for(located.point.id)
+        slot = practice_slot(answers, config)
+        generated = self._servable_generated(
+            located.point, slot.difficulty, slot.served, answers, config, learner_id
+        )
         return Question(
             id=generated.id,
             knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),
@@ -160,6 +153,47 @@ class Coordinator:
             difficulty=generated.difficulty,
             degraded=generated.source == "fallback",
         )
+
+    def _servable_generated(
+        self,
+        point: KnowledgePointNode,
+        difficulty: Difficulty,
+        served: int,
+        answers: list[AnswerRecord],
+        config: AppConfig,
+        learner_id: str,
+    ) -> GeneratedQuestion:
+        """从当前出题位往后找第一道可出的题，被屏蔽的位与已做过的位都跳过。
+
+        - 屏蔽位跳过：指导者否掉的题不能再给任何学习者看到（#8 A）。
+        - 已做过的位跳过：顺延出题后，学习者的作答数（``served``）与被顺延到的
+          题位不再一一对应——答完 slot 1 之后 ``served`` 才到 1，若不再跳过就会
+          把刚做过的 slot 1 再发一遍。答题记录里的题号是判断「做过没有」的唯一
+          事实，不另存「已发过」计数。
+        """
+        answered = _answered_slots(answers, difficulty)
+        candidate = served
+        while True:
+            generated = get_generated(point.id, difficulty, candidate)
+            if generated is None:
+                return self._generate_and_store(
+                    point,
+                    difficulty,
+                    candidate,
+                    config.question_generation_attempts,
+                    trace=TraceContext(
+                        agent="question_gen",
+                        learner_id=learner_id,
+                        question_id=generated_question_id(point.id, difficulty, candidate),
+                        knowledge_point=point.id,
+                        difficulty=difficulty.value,
+                        input_kind="question_generation",
+                    ),
+                )
+            if generated.review_status == "blocked" or candidate in answered:
+                candidate += 1
+                continue
+            return generated
 
     def _generate_and_store(
         self,
@@ -496,3 +530,19 @@ class Coordinator:
             records[-1].knowledge_point.id if records else knowledge_point_order(self._graph)[0]
         )
         return _Location(point=self._points[last_practised], profile=profile, completed=True)
+
+
+def _answered_slots(answers: list[AnswerRecord], difficulty: Difficulty) -> set[int]:
+    """这名学习者在该知识点、该难度档上已经做过哪些出题位。
+
+    只认答题记录里的题目 ID（稳定 ID 里带着出题位）：顺延出题后档内计数与被
+    顺延到的题位会错开，凭计数判断「做过没有」不再可靠。解析不出的 ID 忽略。
+    """
+    slots: set[int] = set()
+    for record in answers:
+        if record.difficulty is not difficulty:
+            continue
+        slot = slot_of(record.question_id)
+        if slot is not None:
+            slots.add(slot)
+    return slots
