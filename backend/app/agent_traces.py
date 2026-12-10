@@ -1,8 +1,10 @@
 """Agent 轨迹埋点（issue #13，trace schema v0）：provider 调用边界的结构化轨迹。
 
-主路径与两条降级路径都埋点：出题/Tutor 每次 provider 调用各记一行；重试耗尽
-改用例题变形（provider=fallback）、Tutor 泄题护栏命中（换成兜底提示）也各记
-一行 degraded——时间线上「失败」与「最后用了兜底」都看得见。落 ``agent_traces``
+主路径与降级路径都埋点：出题/Tutor 每次 provider 调用各记一行；重试耗尽
+改用例题变形（provider=fallback）、Tutor 故障换成兜底提示（协调者补记一行
+provider=fallback）、Tutor 泄题护栏命中（换成兜底提示）也各记一行 degraded
+——时间线上「失败」与「最后用了兜底」都看得见。泄题那条自己已落兜底提示，
+不再另补兜底行，免得一次答疑像是降级了两回。落 ``agent_traces``
 表，经 ``GET /guide/trace`` 只读下发（导师评审用）。字段契约（13 字段、三约束）
 见 issue #13，此处只复述与实现强相关的两条：
 

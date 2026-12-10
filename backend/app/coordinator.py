@@ -252,23 +252,21 @@ class Coordinator:
         else:
             self._save_learner_message(learner_id, point, question, text)
 
+        trace = TraceContext(
+            agent="tutor",
+            learner_id=learner_id,
+            question_id=question.id,
+            knowledge_point=point.id,
+            difficulty=question.difficulty.value,
+            input_kind="tutor_reply",
+        )
         try:
-            reply = Tutor(self._provider).reply(
-                point,
-                question,
-                history,
-                text,
-                trace=TraceContext(
-                    agent="tutor",
-                    learner_id=learner_id,
-                    question_id=question.id,
-                    knowledge_point=point.id,
-                    difficulty=question.difficulty.value,
-                    input_kind="tutor_reply",
-                ),
-            )
-        except TutorError:
-            reply_text, degraded = fallback_hint(point.example.stem, question.stem), True
+            reply = Tutor(self._provider).reply(point, question, history, text, trace=trace)
+        except TutorError as exc:
+            # 故障兜底行（#13 D2）：与出题兜底同构。Tutor 自己那行只说明「这次调用
+            # 没成」，学习者实际拿到的是这里换上的兜底提示——摘要必须落它。
+            reply_text = self._record_tutor_fallback(trace, point, question, exc)
+            degraded = True
         else:
             reply_text, degraded = reply.text, reply.degraded
 
@@ -318,32 +316,61 @@ class Coordinator:
 
         chunks: list[str] = []
         degraded = False
+        trace = TraceContext(
+            agent="tutor",
+            learner_id=learner_id,
+            question_id=question.id,
+            knowledge_point=point.id,
+            difficulty=question.difficulty.value,
+            input_kind="tutor_stream",
+        )
         try:
-            for chunk in Tutor(self._provider).stream(
-                point,
-                question,
-                history,
-                text,
-                trace=TraceContext(
-                    agent="tutor",
-                    learner_id=learner_id,
-                    question_id=question.id,
-                    knowledge_point=point.id,
-                    difficulty=question.difficulty.value,
-                    input_kind="tutor_stream",
-                ),
-            ):
+            for chunk in Tutor(self._provider).stream(point, question, history, text, trace=trace):
                 chunks.append(chunk)
                 yield chunk
-        except (TutorError, TutorLeak):
-            # 一片都没发出去（provider 故障）或中途泄题，都换成确定性兜底提示：
-            # 前者学习者本来就没看到内容，后者看到的是被截断的半句，都会被告知
-            # 这是备用提示（degraded），前端以 done 里的正文替换已收到的分片。
+        except TutorLeak:
+            # 中途泄题：学习者看到的是被截断的半句，换成确定性兜底提示。这条
+            # 降级行已由 Tutor 在护栏命中处记下（摘要就是兜底提示），这里不再
+            # 补第二行——否则一次答疑在时间线上像是降级了两回。
             degraded = True
             chunks = [fallback_hint(point.example.stem, question.stem)]
             yield chunks[0]
+        except TutorError as exc:
+            # 一片都没发出去（provider 故障）或中途失败：学习者本来就没拿到可用
+            # 回复，同样换成兜底提示，并像出题兜底那样补一行说清「最后用了兜底」。
+            degraded = True
+            chunks = [self._record_tutor_fallback(trace, point, question, exc)]
+            yield chunks[0]
 
         return self._save_tutor_message(learner_id, point, question, "".join(chunks), degraded)
+
+    def _record_tutor_fallback(
+        self,
+        trace: TraceContext,
+        point: KnowledgePointNode,
+        question: Question,
+        exc: TutorError,
+    ) -> str:
+        """Tutor 故障时补记一行兜底轨迹，返回学习者实际收到的兜底提示（#13 D2）。
+
+        与出题兜底行同构：provider=fallback（这是协调者换上的内容，不是一次
+        provider 调用）、outcome=degraded、原因照抄 Tutor 的失败说明；Tutor 只有
+        一次调用（attempt=0），兜底行因此接在它之后记 attempt=1。摘要必须落实际
+        下发的那句提示——只留一行 output_summary="" 的 degraded，指导者看不出
+        学习者最后到底看到了什么。
+        """
+        hint = fallback_hint(point.example.stem, question.stem)
+        started = time.perf_counter()
+        record_outcome(
+            trace,
+            attempt=1,
+            started=started,
+            provider="fallback",
+            outcome="degraded",
+            degraded_reason=str(exc),
+            output_summary=hint,
+        )
+        return hint
 
     def _replay_last_reply(self, history: list[TutorMessage]) -> TutorExchange | None:
         """空消息进来时的幂等：最后一条已是 Tutor 回复就原样返回它，不调 provider。

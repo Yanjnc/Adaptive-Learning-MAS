@@ -10,10 +10,11 @@ import json
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
 from conftest import Learner
 from fastapi.testclient import TestClient
 
-from app.main import create_app
+from app.main import _default_provider, create_app
 from app.providers import LLMTimeoutError
 from app.providers.fake import ScriptedProvider
 
@@ -96,7 +97,9 @@ def test_first_question_records_an_ok_trace(learner: Learner, client: TestClient
     assert trace["ts"]
 
 
-def test_missing_key_records_degraded_traces(db_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_missing_key_records_degraded_traces(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """D1 验收（无 key）：出题的每次尝试记一行 degraded，provider=missing_key。
 
     真实装配（不注入 provider）且环境里没有 DEEPSEEK_API_KEY：占位 provider
@@ -222,6 +225,21 @@ def test_trace_limit_and_order(learner: Learner, client: TestClient) -> None:
     assert [trace["id"] for trace in limited] == [traces[0]["id"], traces[1]["id"]]
 
 
+def test_trace_limit_out_of_range_is_rejected(learner: Learner, client: TestClient) -> None:
+    """limit 越界（0 与 501）回 422：端点自己守边界，不静默截成默认值或空列表。
+
+    实现已有 ``Query(default=50, ge=1, le=500)``；这里钉住它在 HTTP 上的表现，
+    免得上限只写在文档里、改实现时没人拦。先注册指导者，确保拿到的是参数
+    校验的 422，而不是未登录的 401。
+    """
+    learner.question(LEARNER_HEADERS)
+    register_guide(client)
+
+    assert client.get("/guide/trace?limit=0").status_code == 422
+    assert client.get("/guide/trace?limit=501").status_code == 422
+    assert client.get("/guide/trace?limit=500").status_code == 200
+
+
 def test_trace_learner_filter_requires_a_bound_learner(
     learner: Learner, client: TestClient
 ) -> None:
@@ -296,7 +314,7 @@ def test_tutor_leak_guard_records_a_degraded_trace(db_path: Path) -> None:
         register_guide(client)
         traces = fetch_traces(client)
 
-    assert len(traces) == 2  # 出题 ok + 答疑（护栏命中）
+    assert len(traces) == 2  # 出题 ok + 答疑（护栏命中）；这行已带兜底提示，不重复补
     tutor_row = traces[0]
     assert tutor_row["agent"] == "tutor"
     assert tutor_row["outcome"] == "degraded"
@@ -326,6 +344,8 @@ def test_tutor_stream_leak_records_a_degraded_trace(db_path: Path) -> None:
         register_guide(client)
         traces = fetch_traces(client)
 
+    # 出题 ok + 答疑（护栏命中）：泄题那行已记兜底提示，协调者不再补第二行。
+    assert len(traces) == 2
     tutor_row = traces[0]
     assert tutor_row["agent"] == "tutor"
     assert tutor_row["outcome"] == "degraded"
@@ -334,47 +354,73 @@ def test_tutor_stream_leak_records_a_degraded_trace(db_path: Path) -> None:
     assert tutor_row["output_summary"] == done["text"]
 
 
-def test_tutor_provider_failure_records_a_degraded_trace(db_path: Path) -> None:
-    """Tutor 调用失败（非流式，D1 埋点保持）：一行 degraded，原因写清故障。
+def test_tutor_provider_failure_records_a_fallback_trace(db_path: Path) -> None:
+    """Tutor 调用失败（非流式，D2 兜底行）：补一行说清学习者实际看到了什么。
 
-    兜底提示是后端自己拼的，provider 什么也没给出——摘要因此为空，原因记
-    provider 的错误文本，评委会看得出这是「调用不通」而不是「模型答得不好」。
+    故障那一刻由 Tutor 记一行 degraded（provider=scripted，摘要为空）；协调者
+    换上的兜底提示没人记的话，时间线只说明「调用没成」，看不出孩子最后看到
+    的是什么。兜底行与出题兜底同构：provider=fallback、attempt 接在唯一一次
+    调用（0）之后、原因照抄故障说明、摘要就是实际下发的那句提示。
     """
     provider = ScriptedProvider([GOOD_OUTPUT, LLMTimeoutError("模拟超时")])
 
     with TestClient(create_app(provider=provider)) as client:
         response = client.post("/api/tutor", headers=LEARNER_HEADERS, json={"message": "帮帮我"})
         assert response.status_code == 200, response.text
-        assert cast(dict[str, Any], response.json())["degraded"] is True
+        body = cast(dict[str, Any], response.json())
+        assert body["degraded"] is True
         register_guide(client)
         traces = fetch_traces(client)
 
-    tutor_row = traces[0]
-    assert tutor_row["agent"] == "tutor"
-    assert tutor_row["outcome"] == "degraded"
-    assert tutor_row["provider"] == "scripted"
-    assert "模拟超时" in tutor_row["degraded_reason"]
-    assert tutor_row["output_summary"] == ""
+    assert len(traces) == 3  # 出题 ok + Tutor 故障 + 兜底行
+    fallback_row, failure_row = traces[0], traces[1]
+    assert fallback_row["agent"] == "tutor"
+    assert fallback_row["provider"] == "fallback"
+    assert fallback_row["outcome"] == "degraded"
+    assert fallback_row["attempt"] == 1
+    assert fallback_row["input_kind"] == "tutor_reply"
+    assert "模拟超时" in fallback_row["degraded_reason"]
+    assert fallback_row["output_summary"] == body["reply"]
+    assert failure_row["agent"] == "tutor"
+    assert failure_row["provider"] == "scripted"
+    assert failure_row["attempt"] == 0
+    assert "模拟超时" in failure_row["degraded_reason"]
+    assert failure_row["output_summary"] == ""
 
 
-def test_tutor_empty_reply_records_a_degraded_trace(db_path: Path) -> None:
-    """Tutor 只回空白（非流式）：与调用失败同属「没有可用产出」，记 degraded。"""
+def test_tutor_empty_reply_records_a_fallback_trace(db_path: Path) -> None:
+    """Tutor 只回空白（非流式）：同属「没有可用产出」，同样补一行兜底。
+
+    空回复不是降级的边缘情况：学习者一样收到协调者换上的兜底提示，兜底行
+    因此与故障路径同构，原因如实写「答疑回复为空」。
+    """
     provider = ScriptedProvider([GOOD_OUTPUT, "   \n  "])
 
     with TestClient(create_app(provider=provider)) as client:
         response = client.post("/api/tutor", headers=LEARNER_HEADERS, json={"message": "我卡住了"})
         assert response.status_code == 200, response.text
+        body = cast(dict[str, Any], response.json())
         register_guide(client)
         traces = fetch_traces(client)
 
-    tutor_row = traces[0]
-    assert tutor_row["outcome"] == "degraded"
-    assert tutor_row["degraded_reason"] == "答疑回复为空"
-    assert tutor_row["output_summary"] == ""
+    assert len(traces) == 3  # 出题 ok + Tutor 空回复 + 兜底行
+    fallback_row, failure_row = traces[0], traces[1]
+    assert fallback_row["provider"] == "fallback"
+    assert fallback_row["outcome"] == "degraded"
+    assert fallback_row["attempt"] == 1
+    assert fallback_row["degraded_reason"] == "答疑回复为空"
+    assert fallback_row["output_summary"] == body["reply"]
+    assert failure_row["provider"] == "scripted"
+    assert failure_row["degraded_reason"] == "答疑回复为空"
+    assert failure_row["output_summary"] == ""
 
 
-def test_tutor_stream_provider_failure_records_a_degraded_trace(db_path: Path) -> None:
-    """Tutor 流式调用失败（D1 埋点保持）：一片都没发出去，轨迹记 degraded。"""
+def test_tutor_stream_provider_failure_records_a_fallback_trace(db_path: Path) -> None:
+    """Tutor 流式调用失败：兜底行同样落在 SSE 时间线上，摘要即 done 正文。
+
+    流式与非流式是两条代码路径，两条都得有「最后用了兜底」那一行，否则评委
+    在 SSE 时间线上只看得到一条空摘要的 degraded。
+    """
     provider = ScriptedProvider([GOOD_OUTPUT, LLMTimeoutError("模拟超时")])
 
     with TestClient(create_app(provider=provider)) as client:
@@ -386,8 +432,49 @@ def test_tutor_stream_provider_failure_records_a_degraded_trace(db_path: Path) -
         register_guide(client)
         traces = fetch_traces(client)
 
-    tutor_row = traces[0]
-    assert tutor_row["outcome"] == "degraded"
-    assert tutor_row["input_kind"] == "tutor_stream"
-    assert "模拟超时" in tutor_row["degraded_reason"]
-    assert tutor_row["output_summary"] == ""
+    assert len(traces) == 3  # 出题 ok + Tutor 流式故障 + 兜底行
+    fallback_row, failure_row = traces[0], traces[1]
+    assert fallback_row["provider"] == "fallback"
+    assert fallback_row["outcome"] == "degraded"
+    assert fallback_row["attempt"] == 1
+    assert fallback_row["input_kind"] == "tutor_stream"
+    assert "模拟超时" in fallback_row["degraded_reason"]
+    assert fallback_row["output_summary"] == done["text"]
+    assert failure_row["provider"] == "scripted"
+    assert failure_row["output_summary"] == ""
+
+
+def test_trace_write_failure_does_not_block_answering(
+    learner: Learner, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """埋点写失败不阻断答题（HTTP 缝隙）：轨迹库打不开，取题与判分照常。
+
+    ``app.agent_traces.database_path`` 指向一个父级是普通文件的路径，SQLite
+    打开即报错；这时代码仍要回 200、判分仍要落库——埋点失败只计数，学习者
+    与指导者都感觉不到它（模块层的计数断言见 test_agent_traces.py）。
+    """
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("占位：让轨迹库必然打不开", encoding="utf-8")
+    monkeypatch.setattr("app.agent_traces.database_path", lambda: blocker / "learning.sqlite3")
+
+    question = learner.question(LEARNER_HEADERS)
+    assert question["stem"]
+    feedback = learner.answer_correctly(LEARNER_HEADERS)
+    assert feedback["correct"] is True
+    assert [record["question_id"] for record in learner.records(LEARNER_HEADERS)] == [
+        question["id"]
+    ]
+
+    register_guide(client)
+    assert fetch_traces(client) == []  # 没有一行写进去，但端点本身照常可读
+
+
+def test_production_provider_is_named_deepseek(monkeypatch: pytest.MonkeyPatch) -> None:
+    """契约值 `provider=deepseek`：生产 provider 的标识，构造不联网。
+
+    轨迹里的 provider 是字符串契约（不是库枚举）；真实实现只在这里钉一次，
+    配了 key 的装配出来的就是 `deepseek`（重试包装透传内层标识）。
+    """
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-测试用假 key，不发请求")
+
+    assert _default_provider().provider_name == "deepseek"
