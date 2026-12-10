@@ -152,6 +152,52 @@ def ensure_schema() -> None:
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_agent_traces_learner ON agent_traces (learner_id, id)"
         )
+        # 学习任务（#7）：只存「布置了什么」——给谁、哪个知识点、多少题、何时截止。
+        # ``start_record_id`` 是布置那一刻该学习者最后一条答题记录的 ID：之后的
+        # 同知识点作答才算任务进度（见 tasks.py），布置前练过的不算。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS learning_tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guide_id INTEGER NOT NULL,
+                learner_id TEXT NOT NULL,
+                knowledge_point_id TEXT NOT NULL,
+                knowledge_point_name TEXT NOT NULL,
+                target_count INTEGER NOT NULL,
+                due_at TEXT,
+                start_record_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                cancelled_at TEXT
+            )
+            """
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_learning_tasks_learner "
+            "ON learning_tasks (learner_id, id)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_learning_tasks_guide ON learning_tasks (guide_id, id)"
+        )
+        # 留言（#7）：指导者给学习者的单向留言，学习者只读。与 Tutor 对话分开存——
+        # 那一张是练习中按题的一问一答，这张是大人对孩子说的话，两者不共用一个历史。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS guide_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guide_id INTEGER NOT NULL,
+                learner_id TEXT NOT NULL,
+                text TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_guide_messages_learner "
+            "ON guide_messages (learner_id, id)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_guide_messages_guide ON guide_messages (guide_id, id)"
+        )
 
 
 def _add_difficulty_column_to_old_table(connection: sqlite3.Connection) -> None:

@@ -3,6 +3,8 @@
  * 只收共享的；练习页私有的题目/例题/反馈类型留在各自视图里。
  */
 
+import { apiRequest } from './http'
+
 export interface KnowledgePoint {
   id: string
   name: string
@@ -14,6 +16,9 @@ export interface RecentAttempt {
   correct: boolean
   ts: string
 }
+
+/** 难度档：低/中/高，出题与答题记录共用同一套取值。 */
+export type Difficulty = 'low' | 'medium' | 'high'
 
 export interface MasteryEntry {
   knowledge_point: KnowledgePoint
@@ -37,6 +42,8 @@ export interface Progress {
   total_points: number
   completed: boolean
   mastery: MasteryEntry[]
+  /** 此刻排进学习循环的那条学习任务；null 表示没有任务、由系统规划选点。 */
+  task: Task | null
 }
 
 export async function fetchProgress(learnerId: string): Promise<Progress> {
@@ -49,6 +56,91 @@ export async function fetchProgress(learnerId: string): Promise<Progress> {
 
 export function masteryPercent(mastery: number): number {
   return Math.round(mastery * 100)
+}
+
+/**
+ * 一条学习任务连同进度：学习者任务页、指导者任务页与练习页页首看的是同一条。
+ *
+ * `answered_count` 不是存下来的计数，而是布置之后在这个知识点上的作答数——
+ * 后端每次都从答题记录数出来，所以三处显示的数字不会互相漂。
+ */
+export interface Task {
+  id: number
+  learner_id: string
+  knowledge_point: KnowledgePoint
+  target_count: number
+  answered_count: number
+  completed: boolean
+  /** 截止时间（UTC ISO）；null 表示没设截止。 */
+  due_at: string | null
+  /** 布置它的指导者称呼。 */
+  guide_name: string
+  created_at: string
+  /** 撤销时间；null 表示没撤销。学习者任务页不显示撤销过的任务。 */
+  cancelled_at: string | null
+}
+
+export async function fetchTasks(learnerId: string): Promise<Task[]> {
+  return apiRequest<Task[]>('/api/tasks', { headers: { 'X-Learner-Id': learnerId } })
+}
+
+/** 一条留言：指导者写给孩子的话，学习者只读。 */
+export interface GuideMessage {
+  id: number
+  guide_name: string
+  learner_id: string
+  text: string
+  created_at: string
+}
+
+export async function fetchMessages(learnerId: string): Promise<GuideMessage[]> {
+  return apiRequest<GuideMessage[]>('/api/messages', { headers: { 'X-Learner-Id': learnerId } })
+}
+
+/**
+ * 一条答题记录：题目快照、对错与作答时间（UTC ISO）。
+ *
+ * 学习分析的按日趋势、题量分布都由它折算——记录里本来就有时间戳，不需要
+ * 另加埋点，也不需要后端起聚合端点。
+ */
+export interface AnswerRecord {
+  question_id: string
+  question_stem: string
+  knowledge_point: KnowledgePoint
+  difficulty: Difficulty
+  answer: string
+  correct: boolean
+  answered_at: string
+}
+
+export async function fetchAnswers(learnerId: string): Promise<AnswerRecord[]> {
+  const response = await fetch('/api/answers', {
+    headers: { 'X-Learner-Id': learnerId },
+  })
+  if (!response.ok) throw new Error(`加载答题记录失败（${response.status}）`)
+  return (await response.json()) as AnswerRecord[]
+}
+
+export interface GraphEdge {
+  /** 先修知识点。 */
+  source: string
+  target: string
+}
+
+export interface GraphKnowledgePoint extends KnowledgePoint {
+  example: { stem: string; explanation: string }
+}
+
+/** 公共内容：知识点节点 + 先修边，知识图谱视图据此排版。 */
+export interface KnowledgeGraph {
+  knowledge_points: GraphKnowledgePoint[]
+  edges: GraphEdge[]
+}
+
+export async function fetchKnowledgeGraph(): Promise<KnowledgeGraph> {
+  const response = await fetch('/api/knowledge-graph')
+  if (!response.ok) throw new Error(`加载知识图谱失败（${response.status}）`)
+  return (await response.json()) as KnowledgeGraph
 }
 
 /** 流式答疑的最终结果：权威正文，以及它是不是兜底提示。 */

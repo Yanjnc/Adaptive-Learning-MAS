@@ -6,13 +6,12 @@ import {
   fetchProgress,
   masteryPercent,
   streamTutorReply,
+  type Difficulty,
   type KnowledgePoint,
   type MasteryEntry,
   type Progress,
 } from '../api'
 import { getLearnerId } from '../learner'
-
-type Difficulty = 'low' | 'medium' | 'high'
 
 interface Question {
   id: string
@@ -154,6 +153,22 @@ const positionText = computed(() => {
   if (progress.value === null) return '—'
   if (progress.value.completed) return '全部知识点都练完啦'
   return `已掌握 ${progress.value.mastered_points} / ${progress.value.total_points} 个知识点`
+})
+
+/**
+ * 页首的任务行（spec 实现决策 14）：有指导者布置的任务就显示做到哪了，
+ * 没有就是「系统规划」——孩子随时知道自己现在这道题是听谁的安排。
+ */
+const taskText = computed(() => {
+  const task = progress.value?.task ?? null
+  if (task === null) return '系统规划'
+  return `${task.knowledge_point.name} ${task.answered_count} / ${task.target_count} 题`
+})
+
+const taskNote = computed(() => {
+  const task = progress.value?.task ?? null
+  if (task === null) return ''
+  return task.guide_name
 })
 
 /** 学习者在这个知识点上有没有答题记录：进度里没练过的知识点没有掌握度估计。 */
@@ -398,6 +413,13 @@ async function scrollTutorToBottom(): Promise<void> {
       <div class="prop">
         <span class="pk">难度档</span>
         <span class="pv">{{ difficultyText || '—' }}</span>
+      </div>
+      <div class="prop">
+        <span class="pk">任务</span>
+        <span class="pv">
+          <b v-if="taskNote">{{ taskText }}</b><span v-else>{{ taskText }}</span>
+          <span v-if="taskNote" class="tiny">　{{ taskNote }}布置</span>
+        </span>
       </div>
     </div>
 

@@ -2,12 +2,12 @@
 import { ref } from 'vue'
 
 import {
-  AuthError,
   learnerAccount,
   loginLearner,
   logoutLearner,
   registerLearner,
 } from '../auth'
+import { ApiError } from '../http'
 
 const emit = defineEmits<{ navigate: [view: 'practice' | 'settings'] }>()
 
@@ -24,7 +24,7 @@ async function run(action: () => Promise<unknown>): Promise<void> {
   try {
     await action()
   } catch (caught) {
-    error.value = caught instanceof AuthError ? caught.message : '网络异常，请稍后再试'
+    error.value = caught instanceof ApiError ? caught.message : '网络异常，请稍后再试'
   } finally {
     busy.value = false
   }
