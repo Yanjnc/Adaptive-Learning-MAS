@@ -242,7 +242,7 @@ def _vanished(task_id: int) -> TaskProgress:
     raise RuntimeError(f"学习任务 {task_id} 写入后读不到")
 
 
-def _run_order(entry: TaskProgress) -> tuple[bool, str, int]:
+def _run_order_key(entry: TaskProgress) -> tuple[bool, str, int]:
     """先后规则：有截止的先、截止早的先；没截止的排在最后，彼此按布置先后。"""
     task = entry.task
     return (task.due_at is None, task.due_at or "", task.id)
@@ -251,6 +251,6 @@ def _run_order(entry: TaskProgress) -> tuple[bool, str, int]:
 def active_task(learner_id: str) -> TaskProgress | None:
     """协调者现在该排进学习循环的那条任务（spec 实现决策 8）；没有进行中的任务就是 None。"""
     open_tasks = sorted(
-        (entry for entry in tasks_for_learner(learner_id) if entry.open), key=_run_order
+        (entry for entry in tasks_for_learner(learner_id) if entry.open), key=_run_order_key
     )
     return open_tasks[0] if open_tasks else None

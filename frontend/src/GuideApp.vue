@@ -119,9 +119,14 @@ function showProgress(entry: BoundLearner): void {
   })
 }
 
-/** 练习记录明细只留最近的若干条：这里是用来看「刚才那道题」，不是完整台账。 */
+/** 练习记录明细默认只看最近若干条：这里是用来看「刚才那道题」，不是完整台账。 */
 const RECENT_RECORDS = 10
-const recentRecords = computed(() => records.value.slice(-RECENT_RECORDS).reverse())
+const showAllRecords = ref(false)
+const shownRecords = computed(() =>
+  showAllRecords.value
+    ? [...records.value].reverse()
+    : records.value.slice(-RECENT_RECORDS).reverse(),
+)
 
 onMounted(() => {
   void run(async () => {
@@ -246,17 +251,27 @@ onMounted(() => {
           </div>
 
           <details v-if="selected" class="blk">
-            <summary>🧾 {{ selectedName }} 的练习记录（最近 {{ recentRecords.length }} 条）</summary>
+            <summary>🧾 {{ selectedName }} 的练习记录（{{ records.length }} 条）</summary>
             <div class="blk-body">
-              <p v-if="recentRecords.length === 0" class="dim">还没有练习记录。</p>
-              <div v-for="record in recentRecords" :key="record.question_id" class="record-row">
-                <span class="tag" :class="record.correct ? 'ok' : 'bad'">
-                  {{ record.correct ? '对' : '错' }}
-                </span>
-                <span class="record-stem">{{ record.question_stem }}</span>
-                <span class="tiny">{{ record.knowledge_point.name }} · 作答 {{ record.answer }}</span>
-                <span class="tiny">{{ formatMoment(record.answered_at) }}</span>
-              </div>
+              <p v-if="records.length === 0" class="dim">还没有练习记录。</p>
+              <template v-else>
+                <div v-for="record in shownRecords" :key="record.question_id" class="record-row">
+                  <span class="tag" :class="record.correct ? 'ok' : 'bad'">
+                    {{ record.correct ? '对' : '错' }}
+                  </span>
+                  <span class="record-stem">{{ record.question_stem }}</span>
+                  <span class="tiny">{{ record.knowledge_point.name }} · 作答 {{ record.answer }}</span>
+                  <span class="tiny">{{ formatMoment(record.answered_at) }}</span>
+                </div>
+                <button
+                  v-if="records.length > RECENT_RECORDS"
+                  class="link-btn"
+                  type="button"
+                  @click="showAllRecords = !showAllRecords"
+                >
+                  {{ showAllRecords ? '只看最近' : `展开全部 ${records.length} 条` }}
+                </button>
+              </template>
             </div>
           </details>
         </template>

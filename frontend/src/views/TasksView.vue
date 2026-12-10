@@ -7,7 +7,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 
-import { fetchTasks, masteryPercent, type Task } from '../api'
+import { fetchProgress, fetchTasks, masteryPercent, type Task } from '../api'
 import { getLearnerId } from '../learner'
 import { formatDay, formatMoment, isOverdue } from '../time'
 
@@ -15,6 +15,8 @@ const emit = defineEmits<{ navigate: [view: 'practice'] }>()
 
 const learnerId = getLearnerId()
 const tasks = ref<Task[]>([])
+/** 此刻真正排进学习循环的任务 ID：只有它配「继续练习」，别让孩子点进另一条任务。 */
+const activeTaskId = ref<number | null>(null)
 const error = ref('')
 const loading = ref(true)
 
@@ -29,7 +31,14 @@ function progressOf(task: Task): number {
 
 onMounted(async () => {
   try {
-    tasks.value = await fetchTasks(learnerId)
+    // 任务列表与「现在正练哪条」一起取：多任务按截止排序，只有排到的那条才
+    // 配「继续练习」入口，点别的任务进去练到另一条会让人摸不着头脑。
+    const [loaded, progress] = await Promise.all([
+      fetchTasks(learnerId),
+      fetchProgress(learnerId),
+    ])
+    tasks.value = loaded
+    activeTaskId.value = progress.task?.id ?? null
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '加载任务失败'
   } finally {
@@ -65,7 +74,15 @@ onMounted(async () => {
             还有 {{ Math.max(0, task.target_count - task.answered_count) }} 题 ·
             {{ task.guide_name }}布置
           </p>
-          <button class="btn" type="button" @click="emit('navigate', 'practice')">继续练习</button>
+          <button
+            v-if="activeTaskId === task.id"
+            class="btn"
+            type="button"
+            @click="emit('navigate', 'practice')"
+          >
+            继续练习
+          </button>
+          <p v-else class="tiny">排在前面的任务做完，就轮到这条。</p>
         </div>
       </div>
 

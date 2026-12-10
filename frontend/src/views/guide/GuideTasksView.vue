@@ -15,6 +15,7 @@ import {
   cancelTask,
   courseOrder,
   draftTask,
+  learnerNameOf,
   loadGuideTasks,
   prerequisiteNames,
   type TaskDraft,
@@ -24,6 +25,7 @@ import { formatMoment, isOverdue } from '../../time'
 
 const props = defineProps<{ learners: BoundLearner[] }>()
 
+const nameOf = computed(() => learnerNameOf(props.learners))
 const tasks = ref<Task[]>([])
 const graph = ref<KnowledgeGraph | null>(null)
 const learnerId = ref('')
@@ -37,11 +39,6 @@ const busy = ref(false)
 
 /** 课程顺序的知识点：选点器按孩子实际会走的先后排，不按 JSON 的随手顺序。 */
 const points = computed(() => (graph.value === null ? [] : courseOrder(graph.value)))
-
-const nameOf = computed(() => {
-  const names = new Map(props.learners.map((entry) => [entry.learner_id, entry.username]))
-  return (id: string): string => names.get(id) ?? '已解绑的学习者'
-})
 
 function taskState(task: Task): { label: string; kind: string } {
   if (task.cancelled_at !== null) return { label: '已撤销', kind: '' }
@@ -187,7 +184,7 @@ watch(
         </label>
 
         <label>
-          <span>学校进度（可不填，供 AI 建议参考）</span>
+          <span>学校进度 / 课表（可不填，供 AI 建议参考）</span>
           <input
             v-model="scheduleNote"
             class="inp wide"

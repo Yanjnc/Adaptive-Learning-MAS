@@ -3,6 +3,8 @@
  * 只收共享的；练习页私有的题目/例题/反馈类型留在各自视图里。
  */
 
+import { apiRequest } from './http'
+
 export interface KnowledgePoint {
   id: string
   name: string
@@ -65,9 +67,7 @@ export interface Task {
 }
 
 export async function fetchTasks(learnerId: string): Promise<Task[]> {
-  const response = await fetch('/api/tasks', { headers: { 'X-Learner-Id': learnerId } })
-  if (!response.ok) throw new Error(`加载任务失败（${response.status}）`)
-  return (await response.json()) as Task[]
+  return apiRequest<Task[]>('/api/tasks', { headers: { 'X-Learner-Id': learnerId } })
 }
 
 /** 一条留言：指导者写给孩子的话，学习者只读。 */
@@ -80,9 +80,7 @@ export interface GuideMessage {
 }
 
 export async function fetchMessages(learnerId: string): Promise<GuideMessage[]> {
-  const response = await fetch('/api/messages', { headers: { 'X-Learner-Id': learnerId } })
-  if (!response.ok) throw new Error(`加载留言失败（${response.status}）`)
-  return (await response.json()) as GuideMessage[]
+  return apiRequest<GuideMessage[]>('/api/messages', { headers: { 'X-Learner-Id': learnerId } })
 }
 
 /**

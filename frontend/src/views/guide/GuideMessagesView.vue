@@ -9,7 +9,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 
 import type { GuideMessage } from '../../api'
 import { type BoundLearner } from '../../auth'
-import { loadSentMessages, sendGuideMessage } from '../../guide'
+import { learnerNameOf, loadSentMessages, sendGuideMessage } from '../../guide'
 import { ApiError } from '../../http'
 import { formatMoment } from '../../time'
 
@@ -17,6 +17,7 @@ const props = defineProps<{ learners: BoundLearner[] }>()
 
 const MAX_CHARS = 500
 
+const nameOf = computed(() => learnerNameOf(props.learners))
 const sent = ref<GuideMessage[]>([])
 const learnerId = ref('')
 const text = ref('')
@@ -25,11 +26,6 @@ const notice = ref('')
 const busy = ref(false)
 
 const remaining = computed(() => MAX_CHARS - text.value.length)
-
-const nameOf = computed(() => {
-  const names = new Map(props.learners.map((entry) => [entry.learner_id, entry.username]))
-  return (id: string): string => names.get(id) ?? '已解绑的学习者'
-})
 
 async function send(): Promise<void> {
   if (learnerId.value === '' || text.value.trim() === '') return

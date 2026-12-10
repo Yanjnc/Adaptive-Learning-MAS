@@ -6,7 +6,14 @@
  */
 
 import type { AnswerRecord, GuideMessage, KnowledgeGraph, Task } from './api'
+import type { BoundLearner } from './auth'
 import { apiRequest } from './http'
+
+/** 指导者心里认的是名字，任务与留言表里存的是 learner_id：两页共用这一层换算。 */
+export function learnerNameOf(learners: readonly BoundLearner[]): (id: string) => string {
+  const names = new Map(learners.map((entry) => [entry.learner_id, entry.username]))
+  return (id: string): string => names.get(id) ?? '已解绑的学习者'
+}
 
 /** 一条任务草案：AI 建议的结果，指导者改完确认才成为任务。 */
 export interface TaskDraft {
