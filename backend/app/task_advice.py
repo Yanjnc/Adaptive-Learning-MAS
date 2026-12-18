@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from app.config import AppConfig
+from app.config import AppConfig, MasteryAlgorithm
 from app.graph import KnowledgeGraph, KnowledgePointNode
 from app.mastery import MasteryProfile
 from app.models import KnowledgePoint
@@ -32,7 +32,7 @@ SYSTEM_PROMPT = (
     "定一个题量，并用一两句中文向指导者说明依据。"
     "系统规划的下一个知识点是默认选择；指导者填了学校进度、且与某个可以布置的知识点"
     "对应时，可以优先选它。不要选先修未达标或已有进行中任务的知识点。"
-    "题量建议取滑动窗口题数的 2 到 4 倍。"
+    "题量建议取 6 到 12 题。"
     '只输出一个 JSON 对象，格式为 {"knowledge_point_id": "知识点ID", '
     '"target_count": 整数题量, "reason": "依据"}，不要输出解释或 Markdown。'
 )
@@ -117,8 +117,9 @@ def build_request(
     """
     lines = [
         MARKER,
+        f"掌握度算法: {config.mastery_algorithm.value}",
         f"达标阈值: {config.mastery_threshold}",
-        f"滑动窗口题数: {config.mastery_window_size}",
+        _algorithm_params_line(config),
         f"系统规划的下一个知识点: {candidates[0] if candidates else '（都已掌握）'}",
         "各知识点学情:",
     ]
@@ -131,6 +132,18 @@ def build_request(
     note = " ".join(schedule_note.split())[:SCHEDULE_NOTE_MAX_CHARS]
     lines.append(f"学校进度（指导者填写，可能为空）: {note or '（未填写）'}")
     return LLMRequest(system=SYSTEM_PROMPT, user="\n".join(lines), agent="task_advice")
+
+
+def _algorithm_params_line(config: AppConfig) -> str:
+    """把当前掌握度算法的关键参数写进提示：默认 ELO 时不再提滑动窗口。"""
+    if config.mastery_algorithm is MasteryAlgorithm.SLIDING_WINDOW:
+        return f"滑动窗口题数: {config.mastery_window_size}"
+    return (
+        f"ELO 参数: K={config.elo_k_factor:g}, 尺度={config.elo_rating_scale:g}, "
+        f"半衰期={config.elo_half_life_days:g}天, "
+        f"难度评分=低{config.elo_difficulty_low:g}/"
+        f"中{config.elo_difficulty_medium:g}/高{config.elo_difficulty_high:g}"
+    )
 
 
 def _mastery_text(profile: MasteryProfile, point_id: str) -> str:
@@ -200,8 +213,8 @@ def _least_recently_practised_first(graph: KnowledgeGraph, profile: MasteryProfi
 def _fallback_draft(point: KnowledgePointNode, *, reviewing: bool, config: AppConfig) -> TaskDraft:
     """确定性草案：模型不可用时的兜底。
 
-    有「下一个点」就按路径规划给；都在复习就给最久没练的。题量取滑动窗口的
-    两倍：够练满窗口估出掌握度，还留出答错的余量。
+    有「下一个点」就按路径规划给；都在复习就给最久没练的。题量取集中配置
+    窗口基数的两倍（默认 6 题）：够练出稳定估计，还留出答错的余量。
     """
     count = 2 * config.mastery_window_size
     if reviewing:

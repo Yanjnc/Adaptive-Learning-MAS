@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from app import system_log
 from app.agent_traces import TraceContext, record_outcome
-from app.config import AppConfig, load_config
+from app.config import AppConfig, MasteryAlgorithm, load_config
 from app.content import load_knowledge_graph
 from app.difficulty import practice_slot
 from app.generated import (
@@ -86,15 +86,18 @@ class SolutionLocked(Exception):
 class PointMastery:
     """单个知识点的掌握度与它的口径：None 表示还没练过、没有估计。
 
-    ``sample_sufficient`` 说明这份估计是不是真估计（已练满窗口）；不足时
-    ``mastery`` 只是中性先验。``recent_attempts`` 是窗口里那几题，逐条对错
-    给掌握度面板展示（#13）——前端不再自己写死「阈值 0.8 / 窗口 3」。
+    ``sample_sufficient`` 说明这份估计是不是有证据的估计；不足时 ``mastery``
+    只是中性先验。``recent_attempts`` 是参与展示的作答，逐条对错给掌握度面板
+    展示（#13）——前端不再自己写死「阈值 0.8 / 窗口 3」。``rating`` 与
+    ``retention`` 只在 ELO + 遗忘曲线算法下有值。
     """
 
     knowledge_point: KnowledgePoint
     mastery: float | None
     sample_sufficient: bool
     recent_attempts: list[RecentAttempt]
+    rating: float | None
+    retention: float | None
 
 
 @dataclass(frozen=True)
@@ -111,6 +114,7 @@ class LearningProgress:
     completed: bool
     mastery: list[PointMastery]
     task: TaskProgress | None
+    mastery_algorithm: MasteryAlgorithm
 
 
 @dataclass(frozen=True)
@@ -573,6 +577,11 @@ class Coordinator:
             for estimate in located.profile.mastery.values()
             if estimate >= config.mastery_threshold
         )
+        window_size = (
+            config.mastery_window_size
+            if located.profile.algorithm is MasteryAlgorithm.SLIDING_WINDOW
+            else None
+        )
         return LearningProgress(
             knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),
             mastered_points=mastered,
@@ -583,13 +592,14 @@ class Coordinator:
                     knowledge_point=KnowledgePoint(id=known.id, name=known.name),
                     mastery=located.profile.displayed_mastery(known.id),
                     sample_sufficient=located.profile.enough_evidence[known.id],
-                    recent_attempts=located.profile.recent_attempts(
-                        known.id, config.mastery_window_size
-                    ),
+                    recent_attempts=located.profile.recent_attempts(known.id, window_size),
+                    rating=located.profile.ratings[known.id],
+                    retention=located.profile.retention[known.id],
                 )
                 for known in self._graph.knowledge_points
             ],
             task=active_task(learner_id),
+            mastery_algorithm=located.profile.algorithm,
         )
 
     def _locate(self, learner_id: str) -> _Location:
