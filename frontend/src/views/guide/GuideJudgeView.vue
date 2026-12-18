@@ -8,6 +8,8 @@
  *    契约违例，藏起来等于替后端圆谎。
  * 2. **不把先验当成绩**——`sample_sufficient=false` 时掌握度只是一条中性先验，
  *    界面只说「样本不足」，不画进度条，也不把 prior 显示成正确率。
+ * 3. **算法口径以后端为准**——说明与参数取自 `progress.mastery_model`，不写死
+ *    滑动窗口；ELO 下显示能力评分与遗忘曲线保持率。
  *
  * 字号：本页是新增的评委端界面，最小 16px（`--meta`/`--meta2` 那套 12/14px 是
  * 学习者端元信息层，这里一概不用）。所以本页不套 `.blk`/`.tiny`/`.tag` 那些带
@@ -17,6 +19,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 
 import {
   fetchKnowledgeGraph,
+  masteryModelDescription,
   masteryPercent,
   type KnowledgeGraph,
   type Progress,
@@ -40,6 +43,11 @@ const traceLoading = ref(false)
 const progress = ref<Progress | null>(null)
 const progressError = ref('')
 const progressLoading = ref(false)
+
+/** 当前掌握度算法说明：取自进度响应的 mastery_model。 */
+const modelDescription = computed(() =>
+  progress.value === null ? '' : masteryModelDescription(progress.value.mastery_model),
+)
 
 /** 轨迹里只有知识点 ID；名称从公开的知识图谱端点换，取不到就退回显示 ID。 */
 const graph = ref<KnowledgeGraph | null>(null)
@@ -225,15 +233,19 @@ onMounted(() => {
           <button class="btn ghost" type="button" @click="loadProgress">重试</button>
         </div>
         <template v-else-if="progress !== null">
-          <p class="sub">
-            掌握度 = 最近 N 题的正确率（滑动窗口）。答满窗口之前只算「样本不足」，
-            中性先验不当成绩。
-          </p>
+          <p class="sub">{{ modelDescription }}</p>
           <div v-for="entry in progress.mastery" :key="entry.knowledge_point.id" class="mastery">
             <div class="mastery-top">
               <b>{{ entry.knowledge_point.name }}</b>
               <span class="rule">
-                {{ entry.window_size }} 题滑动窗口估计，阈值 {{ entry.threshold }}（{{ masteryPercent(entry.threshold) }}%）
+                <template v-if="entry.window_size !== null">
+                  {{ entry.window_size }} 题滑动窗口估计，阈值 {{ entry.threshold }}（{{ masteryPercent(entry.threshold) }}%）
+                </template>
+                <template v-else>
+                  <template v-if="entry.rating !== null">ELO 能力评分 {{ entry.rating.toFixed(1) }} · </template>
+                  <template v-if="entry.retention !== null">保持率 {{ masteryPercent(entry.retention) }}% · </template>
+                  阈值 {{ entry.threshold }}（{{ masteryPercent(entry.threshold) }}%）
+                </template>
               </span>
             </div>
 
@@ -251,13 +263,13 @@ onMounted(() => {
               <template v-else>
                 <span class="insufficient">样本不足</span>
                 <span class="dim">
-                  （窗口内已答 {{ entry.recent_attempts.length }} 题，未满 {{ entry.window_size }} 题；起步先验
-                  {{ masteryPercent(entry.prior) }}% 不计为成绩）
+                  （<template v-if="entry.window_size !== null">窗口内已答 {{ entry.recent_attempts.length }} 题，未满 {{ entry.window_size }} 题；</template>
+                  起步先验 {{ masteryPercent(entry.prior) }}% 不计为成绩）
                 </span>
               </template>
             </div>
 
-            <p v-if="entry.recent_attempts.length === 0" class="dim">窗口内还没有作答记录。</p>
+            <p v-if="entry.recent_attempts.length === 0" class="dim">还没有作答记录。</p>
             <ol v-else class="attempts">
               <li v-for="attempt in entry.recent_attempts" :key="`${attempt.question_id}-${attempt.ts}`">
                 <span class="badge" :class="attempt.correct ? 'ok' : 'bad'">

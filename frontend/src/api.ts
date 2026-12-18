@@ -20,20 +20,47 @@ export interface RecentAttempt {
 /** 难度档：低/中/高，出题与答题记录共用同一套取值。 */
 export type Difficulty = 'low' | 'medium' | 'high'
 
+/** 当前生效的掌握度算法：ELO + 遗忘曲线（默认）或滑动窗口（对比基线）。 */
+export type MasteryAlgorithm = 'elo' | 'sliding_window'
+
+export interface EloParams {
+  k_factor: number
+  rating_scale: number
+  initial_rating: number
+  reference_rating: number
+  half_life_days: number
+  difficulty_ratings: Record<string, number>
+}
+
+/** 后端随进度下发的算法口径：前端据此渲染说明，不写死滑动窗口假设。 */
+export interface MasteryModel {
+  algorithm: MasteryAlgorithm
+  threshold: number
+  prior: number
+  /** 滑动窗口 N；ELO 算法下为 null。 */
+  window_size: number | null
+  /** ELO + 遗忘曲线参数；滑动窗口算法下为 null。 */
+  elo: EloParams | null
+}
+
 export interface MasteryEntry {
   knowledge_point: KnowledgePoint
-  /** 0–1 的滑动窗口正确率；null 表示还没练过、没有估计。 */
+  /** 0–1 的掌握度估计；null 表示还没练过、没有估计。 */
   mastery: number | null
-  /** 中性先验：没练过或没练满窗口时的起步估计（权威值在后端 config，随行下发）。 */
+  /** 中性先验：没练过时的起步估计（权威值在后端 config，随行下发）。 */
   prior: number
   /** 掌握度达标线：权威值在后端 config，随行下发，前端不写死。 */
   threshold: number
-  /** 滑动窗口 N：估计只看最近 N 题。 */
-  window_size: number
-  /** 该点已答题数是否已达窗口 N；不足时 mastery 只是先验。 */
+  /** 滑动窗口 N；ELO 算法下为 null。 */
+  window_size: number | null
+  /** 该点是否已有足够证据；不足时 mastery 只是先验。 */
   sample_sufficient: boolean
-  /** 窗口内的最近作答，旧→新，逐条对错。 */
+  /** 参与估计的作答，旧→新，逐条对错。 */
   recent_attempts: RecentAttempt[]
+  /** ELO 能力评分；滑动窗口算法下为 null。 */
+  rating: number | null
+  /** 遗忘曲线记忆保持率（0–1）；滑动窗口算法下为 null。 */
+  retention: number | null
 }
 
 export interface Progress {
@@ -41,6 +68,8 @@ export interface Progress {
   mastered_points: number
   total_points: number
   completed: boolean
+  /** 当前掌握度算法口径（默认 ELO + 遗忘曲线）。 */
+  mastery_model: MasteryModel
   mastery: MasteryEntry[]
   /** 此刻排进学习循环的那条学习任务；null 表示没有任务、由系统规划选点。 */
   task: Task | null
@@ -96,6 +125,26 @@ async function readErrorDetail(response: Response): Promise<string | null> {
 
 export function masteryPercent(mastery: number): number {
   return Math.round(mastery * 100)
+}
+
+/** 掌握度算法口径的短标签：视图标题或摘要里用。 */
+export function masteryModelLabel(model: MasteryModel): string {
+  if (model.algorithm === 'sliding_window') {
+    return `滑动窗口：最近 ${model.window_size ?? '?'} 题正确率`
+  }
+  const halfLife = model.elo?.half_life_days
+  return halfLife === undefined
+    ? 'ELO 能力估计 × 遗忘曲线'
+    : `ELO 能力估计 × 遗忘曲线（半衰期 ${halfLife} 天）`
+}
+
+/** 掌握度算法口径的说明文案：随进度响应下发，不写死窗口参数。 */
+export function masteryModelDescription(model: MasteryModel): string {
+  if (model.algorithm === 'sliding_window') {
+    return `掌握度 = 最近 ${model.window_size ?? '?'} 题的正确率（滑动窗口）。答满窗口之前只算「样本不足」，中性先验不当成绩。`
+  }
+  const halfLife = model.elo?.half_life_days ?? '?'
+  return `掌握度 = ELO 能力估计 × 遗忘曲线保持率（半衰期 ${halfLife} 天）。每答一题按对错更新能力估计，久未练习会随时间衰减。`
 }
 
 /**
