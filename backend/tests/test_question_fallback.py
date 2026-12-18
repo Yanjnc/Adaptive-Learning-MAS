@@ -2,18 +2,45 @@
 
 from __future__ import annotations
 
+import pytest
 from independent_answers import inspect_stem
 
 from app.content import load_knowledge_graph
 from app.graph import KnowledgePointNode
 from app.models import Difficulty
-from app.question_fallback import fallback_draft
-from app.question_validation import validate_question
+from app.question_fallback import fallback_draft, validate_example_template
+from app.question_validation import DifficultyBand, QuestionInvalid, validate_question
 
 
 def _point(point_id: str) -> KnowledgePointNode:
     graph = load_knowledge_graph()
     return next(point for point in graph.knowledge_points if point.id == point_id)
+
+
+def _node(example_stem: str, *, max_operand: int, max_result: int) -> KnowledgePointNode:
+    """按题包形状构造一个最小知识点节点，只供降级纯函数使用。"""
+    band = DifficultyBand(terms=[2], max_operand=max_operand, max_result=max_result)
+    return KnowledgePointNode.model_validate(
+        {
+            "id": "synthetic",
+            "name": "合成知识点",
+            "example": {
+                "id": "synthetic-ex",
+                "stem": example_stem,
+                "explanation": "合成例题讲解",
+            },
+            "questions": [
+                {
+                    "id": f"synthetic-{difficulty.value}",
+                    "stem": example_stem,
+                    "answer": 0,
+                    "difficulty": difficulty.value,
+                }
+                for difficulty in Difficulty
+            ],
+            "difficulty_bands": {difficulty.value: band.model_dump() for difficulty in Difficulty},
+        }
+    )
 
 
 def test_every_point_and_band_produces_a_valid_variant() -> None:
@@ -127,3 +154,50 @@ def test_every_variant_has_a_positive_answer() -> None:
                 draft = fallback_draft(point, difficulty, slot)
                 assert draft.answer >= 1
                 assert inspect_stem(draft.stem).answer == draft.answer
+
+
+def test_multiplication_example_produces_valid_variants() -> None:
+    """乘除法例题同样能降级：保留 × 运算符、过校验门且数值落在档内。"""
+    point = _node("3 × 4 = ?", max_operand=9, max_result=30)
+    band = DifficultyBand(terms=[2], max_operand=9, max_result=30)
+
+    for difficulty in Difficulty:
+        for slot in range(3):
+            draft = fallback_draft(point, difficulty, slot)
+
+            assert draft.stem != "3 × 4 = ?"
+            assert "×" in draft.stem
+            validate_question(draft.stem, draft.answer, band)
+            assert inspect_stem(draft.stem).answer == draft.answer
+
+
+def test_unknown_multiplication_example_keeps_operator() -> None:
+    """求未知乘数例题：降级仍出「已知 × ? = 积」并能反推答案。"""
+    point = _node("6 × ? = 42", max_operand=9, max_result=60)
+    band = DifficultyBand(terms=[2], max_operand=9, max_result=60)
+
+    draft = fallback_draft(point, Difficulty.MEDIUM, 0)
+
+    assert "×" in draft.stem and "?" in draft.stem
+    validate_question(draft.stem, draft.answer, band)
+    assert inspect_stem(draft.stem).answer == draft.answer
+
+
+def test_unknown_division_example_keeps_operator() -> None:
+    """求被除数例题：降级仍出除法未知数题且答案可独立算出。"""
+    point = _node("? ÷ 7 = 4", max_operand=9, max_result=60)
+    band = DifficultyBand(terms=[2], max_operand=9, max_result=60)
+
+    draft = fallback_draft(point, Difficulty.MEDIUM, 0)
+
+    assert "÷" in draft.stem and "?" in draft.stem
+    validate_question(draft.stem, draft.answer, band)
+    assert inspect_stem(draft.stem).answer == draft.answer
+
+
+def test_validate_example_template_accepts_mul_div_and_rejects_prose() -> None:
+    """题包例题必须能被降级路径解析：算式放行，文字题拒绝。"""
+    validate_example_template("3 × 4 = ?")
+    validate_example_template("6 × ? = 42")
+    with pytest.raises(QuestionInvalid):
+        validate_example_template("三乘四等于几")

@@ -35,6 +35,20 @@ from app.corpus import (
     uploads,
 )
 from app.guide_api import GUIDE
+from app.point_package import (
+    PackageAlreadyAccepted,
+    PackageNotApplicable,
+    PackageNotFound,
+    PackageUnavailable,
+    PointAlreadyInGraph,
+    PointPackage,
+    PointPackageError,
+    UnknownExtraPoint,
+    accept_package,
+    generate_package,
+    list_packages,
+    reject_package,
+)
 
 
 class UploadIn(BaseModel):
@@ -152,6 +166,47 @@ class FragmentsOut(BaseModel):
     total: int
 
 
+class PointPackageOut(BaseModel):
+    """新知识点题包的状态与内容；payload 为 null 表示尚未生成。"""
+
+    knowledge_point_id: str
+    knowledge_point_name: str
+    status: str
+    payload: dict[str, Any] | None
+    created_at: str | None
+    reviewed_at: str | None
+
+    @classmethod
+    def from_package(cls, package: PointPackage) -> PointPackageOut:
+        return cls(
+            knowledge_point_id=package.knowledge_point_id,
+            knowledge_point_name=package.knowledge_point_name,
+            status=package.status,
+            payload=package.payload,
+            created_at=package.created_at,
+            reviewed_at=package.reviewed_at,
+        )
+
+
+class PointPackagesOut(BaseModel):
+    items: list[PointPackageOut]
+    total: int
+
+
+class PackageAcceptOut(BaseModel):
+    knowledge_point_id: str
+    status: str
+    message: str
+    needs_graph_refresh: bool
+    reviewed_at: str
+
+
+class PackageRejectOut(BaseModel):
+    knowledge_point_id: str
+    status: str
+    reviewed_at: str
+
+
 def build_guide_corpus_router(coordinator: Coordinator) -> APIRouter:
     router = APIRouter(prefix="/guide", tags=["guide-corpus"])
 
@@ -239,6 +294,65 @@ def build_guide_corpus_router(coordinator: Coordinator) -> APIRouter:
         """已入库的教材片段与知识点映射，可按知识点过滤。"""
         rows = fragments(knowledge_point_id)
         return FragmentsOut(items=[FragmentOut.from_fragment(row) for row in rows], total=len(rows))
+
+    @router.get("/corpus/knowledge-points", response_model=PointPackagesOut)
+    def list_point_packages(guide: GuideAccount = GUIDE) -> PointPackagesOut:
+        """已登记的新知识点及其题包状态（缺失 / 待审 / 已启用 / 已拒绝）。"""
+        items = list_packages()
+        return PointPackagesOut(
+            items=[PointPackageOut.from_package(item) for item in items], total=len(items)
+        )
+
+    @router.post("/corpus/knowledge-points/{point_id}/package", response_model=PointPackageOut)
+    def draft_point_package(point_id: str, guide: GuideAccount = GUIDE) -> PointPackageOut:
+        """为新知识点起草完整题包（例题 + 三档题 + 难度带），落为待审核。"""
+        try:
+            package = generate_package(point_id, coordinator.provider)
+        except (UnknownExtraPoint, PointAlreadyInGraph, PackageAlreadyAccepted) as exc:
+            status = 404 if isinstance(exc, UnknownExtraPoint) else 409
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        except PackageUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return PointPackageOut.from_package(package)
+
+    @router.post(
+        "/corpus/knowledge-points/{point_id}/package/accept", response_model=PackageAcceptOut
+    )
+    def accept_point_package(
+        point_id: str, body: dict[str, Any] | None = None, guide: GuideAccount = GUIDE
+    ) -> PackageAcceptOut:
+        """接受题包并启用知识点；成功后才进入知识图谱与学习循环。"""
+        overrides: dict[str, Any] = {} if body is None else body
+        try:
+            result = accept_package(point_id, overrides)
+        except (UnknownExtraPoint, PackageNotFound) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PackageNotApplicable as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except PointPackageError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if result.needs_graph_refresh:
+            coordinator.reload_graph()
+        return PackageAcceptOut(
+            knowledge_point_id=result.knowledge_point_id,
+            status=result.status,
+            message=result.message,
+            needs_graph_refresh=result.needs_graph_refresh,
+            reviewed_at=result.reviewed_at,
+        )
+
+    @router.post(
+        "/corpus/knowledge-points/{point_id}/package/reject", response_model=PackageRejectOut
+    )
+    def reject_point_package(point_id: str, guide: GuideAccount = GUIDE) -> PackageRejectOut:
+        """拒绝待审题包；已启用的题包不能改判拒绝。"""
+        try:
+            _, status, reviewed_at = reject_package(point_id)
+        except (UnknownExtraPoint, PackageNotFound) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PackageAlreadyAccepted as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return PackageRejectOut(knowledge_point_id=point_id, status=status, reviewed_at=reviewed_at)
 
     return router
 

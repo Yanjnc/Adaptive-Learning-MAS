@@ -5,9 +5,9 @@ LLM 生成的题面不可信，必须先过这道门才进入练习流：声明�
 也要与该档允许的一致。任何一项不满足都抛 ``QuestionInvalid``，由出题循环重试。
 
 支持三种题型（覆盖现有知识点）：
-A 求值 ``3 + 4 = ?``、``7 + 6 - 5 = ?``（左结合）；
-B 求未知加数 ``6 + ? = 10``、``? + 8 = 13``；
-C 加减法关系 ``4 + 5 = 9，9 - 4 = ?``。
+A 求值 ``3 + 4 = ?``、``7 + 6 - 5 = ?``（先乘除后加减、同级左结合）；
+B 求未知数 ``6 + ? = 10``、``? + 8 = 13``、``6 × ? = 42``；
+C 四则关系 ``4 + 5 = 9，9 - 4 = ?``。
 """
 
 from __future__ import annotations
@@ -64,13 +64,24 @@ class _Equation:
 
 
 _FULL_WIDTH = str.maketrans(
-    {"＋": "+", "－": "-", "−": "-", "＝": "=", "？": "?", "，": ",", "　": " "}
+    {
+        "＋": "+",
+        "－": "-",
+        "−": "-",
+        "＝": "=",
+        "？": "?",
+        "，": ",",
+        "　": " ",
+        "*": "×",
+        "/": "÷",
+        "／": "÷",
+    }
 )
-_EXPR_TOKEN = re.compile(r"\d+|[?+\-]")
+_EXPR_TOKEN = re.compile(r"\d+|[?+\-×÷]")
 # 解题步骤里的等式候选：数字/运算符/问号组成的连写，允许链式等号
 # （``? = 10 - 6 = 4``）。逗号、换行是步骤之间的分隔，不并进同一条候选，
 # 否则两条相邻等式会被拼成一个解析不了的式子。
-_SOLUTION_EQUATION = re.compile(r"[0-9?][0-9?+\-\t ]*(?:=[0-9?+\-\t ]*)+")
+_SOLUTION_EQUATION = re.compile(r"[0-9?][0-9?+\-×÷\t ]*(?:=[0-9?+\-×÷\t ]*)+")
 _SOLUTION_NUMBERS = re.compile(r"\d+")
 # 显式结论（「答案是 7」「得数是 9」「最后等于 4」）：与算式一样要跟判分答案对得上。
 _SOLUTION_CONCLUSION = re.compile(r"(?:答案|结果|得数|等于)(?:是|为)?\s*[:：]?\s*(\d+)")
@@ -225,7 +236,7 @@ def _parse_expression(text: str) -> _Expression:
             else:
                 raise QuestionInvalid(f"题面无法解析: {text!r}")
         else:
-            if token not in {"+", "-"}:
+            if token not in {"+", "-", "×", "÷"}:
                 raise QuestionInvalid(f"题面无法解析: {text!r}")
             operators.append(token)
     return _Expression(operands=tuple(operands), operators=tuple(operators))
@@ -250,11 +261,12 @@ def _check_operands(expression: _Expression, band: DifficultyBand) -> None:
 
 
 def evaluate(expression: _Expression, band: DifficultyBand | None = None) -> int:
-    """左结合求值；给了 band 就顺带核对项数、操作数与每个中间/最终结果的范围。
+    """按四则运算优先级求值；给了 band 就顺带核对项数、操作数与结果范围。
 
-    讲解步骤求值时**不**传 band：先凑十再拆开时中间值会越过档位上限，不代表
-    解法错（见 ``validate_solution``）；档位约束仍由 ``validate_question`` 扣在
-    题面上，所以这里把 band 做成可选参数，而不是复制一份不带检查的求值。
+    ``×`` / ``÷`` 先算，``+`` / ``-`` 后算，同级从左到右；中间结果不允许为负，
+    除法必须整除且除数不为零。讲解步骤求值时**不**传 band：先凑十再拆开时中间值
+    会越过档位上限，不代表解法错（见 ``validate_solution``）；档位约束仍由
+    ``validate_question`` 扣在题面上，所以这里把 band 做成可选参数。
     """
     if band is not None:
         _check_terms(expression, band)
@@ -262,19 +274,48 @@ def evaluate(expression: _Expression, band: DifficultyBand | None = None) -> int
 
     first = expression.operands[0]
     assert first is not None
-    value = first
+    terms: list[int] = []
+    additive_ops: list[str] = []
+    current = first
     for operator, operand in zip(expression.operators, expression.operands[1:], strict=True):
         assert operand is not None
-        value = value + operand if operator == "+" else value - operand
-        if value < 0:
-            raise QuestionInvalid("算式不成立: 中间结果为负")
-        if band is not None and value > band.max_result:
-            raise QuestionInvalid(f"数值越界: 结果 {value} 超过难度档上限 {band.max_result}")
+        if operator in {"×", "÷"}:
+            current = _apply(operator, current, operand, band)
+        else:
+            terms.append(current)
+            additive_ops.append(operator)
+            current = operand
+    terms.append(current)
+
+    value = terms[0]
+    for operator, operand in zip(additive_ops, terms[1:], strict=True):
+        value = _apply(operator, value, operand, band)
+    return value
+
+
+def _apply(operator: str, left: int, right: int, band: DifficultyBand | None) -> int:
+    """执行一次二元运算；负数、除零、除不尽与超上限都判不成立。"""
+    if operator == "+":
+        value = left + right
+    elif operator == "-":
+        value = left - right
+    elif operator == "×":
+        value = left * right
+    else:
+        if right == 0:
+            raise QuestionInvalid("算式不成立: 除数不能为 0")
+        if left % right != 0:
+            raise QuestionInvalid("算式不成立: 除法不能整除")
+        value = left // right
+    if value < 0:
+        raise QuestionInvalid("算式不成立: 中间结果为负")
+    if band is not None and value > band.max_result:
+        raise QuestionInvalid(f"数值越界: 结果 {value} 超过难度档上限 {band.max_result}")
     return value
 
 
 def solve_unknown(expression: _Expression, stated: int, band: DifficultyBand | None = None) -> int:
-    """从「已知数 + 未知数 = 右边整数」反推未知数；形状不支持即拒绝（不返回 None）。
+    """从「已知数 op 未知数 = 右边整数」反推未知数；形状不支持即拒绝。
 
     band 给了就按题面口径核对项数、操作数与结果/未知数的上限；讲解侧不传 band，
     只守形状与算术。两条路径共用这一份反推，避免题面校验与讲解校验各写一遍。
@@ -284,20 +325,41 @@ def solve_unknown(expression: _Expression, stated: int, band: DifficultyBand | N
         _check_operands(expression, band)
 
     unknown_count = sum(1 for operand in expression.operands if operand is None)
-    if len(expression.operands) != 2 or expression.operators != ("+",) or unknown_count != 1:
+    if len(expression.operands) != 2 or len(expression.operators) != 1 or unknown_count != 1:
         raise QuestionInvalid("不支持的未知数位置")
 
+    operator = expression.operators[0]
+    unknown_on_left = expression.operands[0] is None
     known = next(operand for operand in expression.operands if operand is not None)
     assert known is not None
-    answer = stated - known
+    answer = _inverse(operator, known, unknown_on_left, stated)
     if answer < 0:
-        raise QuestionInvalid("算式不成立: 未知加数为负")
+        raise QuestionInvalid("算式不成立: 未知数为负")
     if band is not None:
         if stated > band.max_result:
             raise QuestionInvalid(f"数值越界: 结果 {stated} 超过难度档上限 {band.max_result}")
         if answer > band.max_operand:
-            raise QuestionInvalid(f"数值越界: 未知加数 {answer} 超过难度档上限 {band.max_operand}")
+            raise QuestionInvalid(f"数值越界: 未知数 {answer} 超过难度档上限 {band.max_operand}")
     return answer
+
+
+def _inverse(operator: str, known: int, unknown_on_left: bool, stated: int) -> int:
+    """已知一边与结果，反推未知数；除法必须整除。"""
+    if operator == "+":
+        return stated - known
+    if operator == "-":
+        return stated + known if unknown_on_left else known - stated
+    if operator == "×":
+        if known == 0 or stated % known != 0:
+            raise QuestionInvalid("算式不成立: 乘法反推不能整除")
+        return stated // known
+    if known == 0:
+        raise QuestionInvalid("算式不成立: 除数不能为 0")
+    if unknown_on_left:
+        return stated * known
+    if stated == 0 or known % stated != 0:
+        raise QuestionInvalid("算式不成立: 除法反推不能整除")
+    return known // stated
 
 
 def _parse_chain(text: str) -> tuple[_Expression, ...]:

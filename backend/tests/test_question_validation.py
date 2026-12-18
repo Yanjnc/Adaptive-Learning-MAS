@@ -42,16 +42,46 @@ def test_evaluates_subtraction() -> None:
     validate_question("9 - 4 = ?", 5, band())
 
 
+def test_evaluates_multiplication_and_division() -> None:
+    """乘除法题面按重算结果比对答案：3 × 4 = 12、12 ÷ 3 = 4。"""
+    validate_question("3 × 4 = ?", 12, band(max_operand=12, max_result=20))
+    validate_question("12 ÷ 3 = ?", 4, band(max_operand=12, max_result=20))
+
+
+def test_evaluates_multiplication_before_addition() -> None:
+    """先乘除后加减：2 + 3 × 4 = 14，而不是 (2 + 3) × 4 = 20。"""
+    validate_question("2 + 3 × 4 = ?", 14, band(terms=(3,), max_operand=10, max_result=20))
+
+
+def test_evaluates_same_precedence_left_to_right() -> None:
+    """同级运算从左到右：12 ÷ 3 × 2 = 8、24 ÷ 4 ÷ 2 = 3。"""
+    validate_question("12 ÷ 3 × 2 = ?", 8, band(terms=(3,), max_operand=12, max_result=20))
+    validate_question("24 ÷ 4 ÷ 2 = ?", 3, band(terms=(3,), max_operand=24, max_result=20))
+
+
+def test_accepts_half_width_times_and_slash() -> None:
+    """半角 * 与 / 归一化成 × 与 ÷，模型偶尔会混用。"""
+    validate_question("6 * 7 = ?", 42, band(max_operand=42, max_result=42))
+    validate_question("12 / 3 = ?", 4, band(max_operand=12, max_result=20))
+
+
 # 题型 B：求未知加数。
 
 
 @pytest.mark.parametrize(
     ("stem", "answer"),
-    [("6 + ? = 10", 4), ("? + 8 = 13", 5)],
+    [
+        ("6 + ? = 10", 4),
+        ("? + 8 = 13", 5),
+        ("6 × ? = 42", 7),
+        ("? × 7 = 42", 6),
+        ("? ÷ 7 = 4", 28),
+        ("24 ÷ ? = 6", 4),
+    ],
 )
 def test_solves_unknown_addend(stem: str, answer: int) -> None:
-    """未知加数：已知数与答案代回等式必须成立。"""
-    validate_question(stem, answer, band(max_result=20))
+    """未知数：已知数与答案代回等式必须成立（含乘除反推）。"""
+    validate_question(stem, answer, band(max_operand=42, max_result=42))
 
 
 # 题型 C：加减法关系。
@@ -62,6 +92,7 @@ def test_solves_unknown_addend(stem: str, answer: int) -> None:
     [
         ("4 + 5 = 9，9 - 4 = ?", 5),
         ("14 - 6 = 8，8 + 6 = ?", 14),
+        ("3 × 4 = 12，12 ÷ 3 = ?", 4),
     ],
 )
 def test_checks_relation_equations(stem: str, answer: int) -> None:
@@ -95,6 +126,30 @@ def test_rejects_negative_intermediate_result() -> None:
         validate_question("3 - 5 = ?", -2, band())
 
 
+def test_rejects_non_divisible_division() -> None:
+    """除法不能整除时拒绝，不把小数答案混进整数题面。"""
+    with pytest.raises(QuestionInvalid, match="整除"):
+        validate_question("7 ÷ 2 = ?", 3, band(max_operand=10, max_result=10))
+
+
+def test_rejects_division_by_zero() -> None:
+    """除数为 0 时拒绝。"""
+    with pytest.raises(QuestionInvalid, match="除数"):
+        validate_question("6 ÷ 0 = ?", 0, band(max_operand=10, max_result=10))
+
+
+def test_rejects_negative_result_in_mixed_expression() -> None:
+    """先乘除后加减后出现负数：2 - 3 × 2 = -4，拒绝。"""
+    with pytest.raises(QuestionInvalid, match="不成立"):
+        validate_question("2 - 3 × 2 = ?", -4, band(terms=(3,), max_operand=10, max_result=20))
+
+
+def test_rejects_unknown_multiplication_that_is_not_divisible() -> None:
+    """乘法反推不能整除时拒绝：6 × ? = 40 没有整数解。"""
+    with pytest.raises(QuestionInvalid, match="整除"):
+        validate_question("6 × ? = 40", 7, band(max_operand=42, max_result=42))
+
+
 # 坏输出：数值越界。
 
 
@@ -108,6 +163,12 @@ def test_rejects_result_above_band_limit() -> None:
     """结果超过该档上限时拒绝（数值越界）。"""
     with pytest.raises(QuestionInvalid, match="越界"):
         validate_question("9 + 4 = ?", 13, band())
+
+
+def test_rejects_multiplication_result_above_band_limit() -> None:
+    """乘法结果同样受该档上限约束：5 × 5 超过 20。"""
+    with pytest.raises(QuestionInvalid, match="越界"):
+        validate_question("5 × 5 = ?", 25, band(max_operand=10, max_result=20))
 
 
 def test_rejects_unknown_addend_above_operand_limit() -> None:
@@ -228,6 +289,11 @@ def test_solution_accepts_bridging_through_ten() -> None:
 def test_solution_accepts_conclusion_that_matches_the_answer() -> None:
     """结论句式与判分一致时放行，不误杀。"""
     validate_solution("6 + ? = 10", 4, "10 - 6 = 4，得数是 4")
+
+
+def test_solution_accepts_multiplication_steps() -> None:
+    """乘除法步骤同样按重算核对：3 × 4 = 12。"""
+    validate_solution("3 × 4 = ?", 12, "3 × 4 = 12")
 
 
 def test_solution_rejects_empty_text() -> None:
