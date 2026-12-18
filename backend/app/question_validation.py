@@ -162,7 +162,16 @@ def validate_solution(stem: str, answer: int, solution: str) -> None:
             )
 
 
-def _recompute(stem: str, band: DifficultyBand) -> int:
+def solve_stem(stem: str) -> int:
+    """按题面重算待求答案（不套难度档范围）；解析失败抛 ``QuestionInvalid``。
+
+    供模拟学生等只需要「这道题正确答案」的离线评估路径使用；难度档约束仍由
+    ``validate_question`` 在出题校验门里执行。
+    """
+    return _recompute(stem, None)
+
+
+def _recompute(stem: str, band: DifficultyBand | None) -> int:
     """按题面重算待求答案；解析失败、算式不成立、越界、档位不符都抛异常。"""
     equations = [_parse_equation(part) for part in _split_parts(stem)]
 
