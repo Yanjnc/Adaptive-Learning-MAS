@@ -11,14 +11,19 @@ import { computed, onMounted, ref } from 'vue'
 import { fetchKnowledgeGraph, type KnowledgeGraph } from '../../api'
 import {
   acceptCorpusDraft,
+  acceptPointPackage,
+  generatePointPackage,
   listCorpusDrafts,
   listCorpusFragments,
   listCorpusUploads,
+  listPointPackages,
   rejectCorpusDraft,
+  rejectPointPackage,
   uploadCorpusFile,
   type CorpusDraft,
   type CorpusDraftKind,
   type CorpusFragment,
+  type CorpusPointPackage,
   type CorpusUploadSummary,
 } from '../../corpus'
 import { ApiError } from '../../http'
@@ -61,6 +66,7 @@ const selectedUpload = ref<number | null>(null)
 const drafts = ref<CorpusDraft[]>([])
 const edits = ref<Record<number, Record<string, string>>>({})
 const fragments = ref<CorpusFragment[]>([])
+const pointPackages = ref<CorpusPointPackage[]>([])
 const graph = ref<KnowledgeGraph | null>(null)
 const filterPointId = ref('')
 const pickedFile = ref<File | null>(null)
@@ -96,6 +102,20 @@ function statusTag(status: string): { label: string; kind: string } {
   if (status === 'accepted') return { label: '已接受', kind: 'ok' }
   if (status === 'rejected') return { label: '已拒绝', kind: 'bad' }
   return { label: '待审核', kind: 'warn' }
+}
+
+function packageStatusTag(status: string): { label: string; kind: string } {
+  if (status === 'accepted') return { label: '已启用', kind: 'ok' }
+  if (status === 'rejected') return { label: '已拒绝', kind: 'bad' }
+  if (status === 'pending') return { label: '待审核', kind: 'warn' }
+  return { label: '未生成', kind: 'warn' }
+}
+
+function difficultyLabel(value: string): string {
+  if (value === 'low') return '低档'
+  if (value === 'medium') return '中档'
+  if (value === 'high') return '高档'
+  return value
 }
 
 function preview(draft: CorpusDraft): string {
@@ -189,6 +209,7 @@ function accept(draft: CorpusDraft): void {
     }
     notice.value = result.message
     uploads.value = await listCorpusUploads()
+    pointPackages.value = await listPointPackages()
     if (result.needs_graph_refresh) graph.value = await fetchKnowledgeGraph()
     fragments.value = await listCorpusFragments(
       filterPointId.value === '' ? null : filterPointId.value,
@@ -203,6 +224,51 @@ function reject(draft: CorpusDraft): void {
     const stored = drafts.value.find((item) => item.id === draft.id)
     if (stored !== undefined) stored.status = 'rejected'
     uploads.value = await listCorpusUploads()
+    pointPackages.value = await listPointPackages()
+  })
+}
+
+function generatePackage(item: CorpusPointPackage): void {
+  void run(async () => {
+    const result = await generatePointPackage(item.knowledge_point_id)
+    const index = pointPackages.value.findIndex(
+      (entry) => entry.knowledge_point_id === item.knowledge_point_id,
+    )
+    if (index !== -1) pointPackages.value[index] = result
+    notice.value = `已为「${item.knowledge_point_name}」生成题包草案，请审核后启用。`
+  })
+}
+
+function acceptPackage(item: CorpusPointPackage): void {
+  void run(async () => {
+    const result = await acceptPointPackage(item.knowledge_point_id)
+    const stored = pointPackages.value.find(
+      (entry) => entry.knowledge_point_id === item.knowledge_point_id,
+    )
+    if (stored !== undefined) {
+      stored.status = result.status
+      stored.reviewed_at = result.reviewed_at
+    }
+    notice.value = result.message
+    if (result.needs_graph_refresh) graph.value = await fetchKnowledgeGraph()
+    fragments.value = await listCorpusFragments(
+      filterPointId.value === '' ? null : filterPointId.value,
+    )
+  })
+}
+
+function rejectPackage(item: CorpusPointPackage): void {
+  if (!window.confirm(`拒绝「${item.knowledge_point_name}」的题包草案吗？`)) return
+  void run(async () => {
+    const result = await rejectPointPackage(item.knowledge_point_id)
+    const stored = pointPackages.value.find(
+      (entry) => entry.knowledge_point_id === item.knowledge_point_id,
+    )
+    if (stored !== undefined) {
+      stored.status = result.status
+      stored.reviewed_at = result.reviewed_at
+    }
+    notice.value = `已拒绝「${item.knowledge_point_name}」的题包。`
   })
 }
 
@@ -216,14 +282,16 @@ function loadFragments(): void {
 
 onMounted(() => {
   void run(async () => {
-    const [loadedUploads, loadedGraph, loadedFragments] = await Promise.all([
+    const [loadedUploads, loadedGraph, loadedFragments, loadedPackages] = await Promise.all([
       listCorpusUploads(),
       fetchKnowledgeGraph(),
       listCorpusFragments(null),
+      listPointPackages(),
     ])
     uploads.value = loadedUploads
     graph.value = loadedGraph
     fragments.value = loadedFragments
+    pointPackages.value = loadedPackages
     if (loadedUploads.length > 0) await loadDrafts(loadedUploads[0]!.id)
   })
 })
@@ -327,6 +395,75 @@ onMounted(() => {
     </div>
 
     <div class="blk">
+      <header>🧩 新知识点题包（{{ pointPackages.length }} 个）</header>
+      <div class="blk-body">
+        <p class="tiny">
+          上传教材并接受新知识点后，可在这里生成例题、三档练习题与难度带；审核接受后该知识点进入图谱与学习循环。
+        </p>
+        <p v-if="pointPackages.length === 0" class="dim">还没有已登记的新知识点。</p>
+        <div v-for="item in pointPackages" :key="item.knowledge_point_id" class="pkg">
+          <div class="pkg-head">
+            <b>{{ item.knowledge_point_name }}</b>
+            <span class="tiny dim">{{ item.knowledge_point_id }}</span>
+            <span class="tag" :class="packageStatusTag(item.status).kind">
+              {{ packageStatusTag(item.status).label }}
+            </span>
+          </div>
+          <div class="row">
+            <button
+              v-if="item.status === 'missing' || item.status === 'rejected'"
+              class="btn"
+              type="button"
+              :disabled="busy"
+              @click="generatePackage(item)"
+            >
+              {{ item.status === 'rejected' ? '重新生成题包' : '生成题包' }}
+            </button>
+            <template v-if="item.status === 'pending'">
+              <button class="btn" type="button" :disabled="busy" @click="acceptPackage(item)">
+                接受并启用
+              </button>
+              <button
+                class="btn danger"
+                type="button"
+                :disabled="busy"
+                @click="rejectPackage(item)"
+              >
+                拒绝
+              </button>
+            </template>
+            <span v-if="item.status === 'accepted'" class="tiny dim">
+              已启用：例题、三档题与难度带已合并进知识图谱。
+            </span>
+          </div>
+          <details v-if="item.payload" class="pkg-body">
+            <summary>查看题包内容</summary>
+            <p class="tiny">
+              <b>例题：</b>{{ item.payload.example.stem }}<br />
+              {{ item.payload.example.explanation }}
+            </p>
+            <ul class="pkg-questions">
+              <li v-for="question in item.payload.questions" :key="question.stem">
+                <span class="tag">{{ difficultyLabel(question.difficulty) }}</span>
+                {{ question.stem }}（答案：{{ question.answer }}）
+              </li>
+            </ul>
+            <p class="tiny">
+              <span
+                v-for="(band, tier) in item.payload.difficulty_bands"
+                :key="tier"
+                class="pkg-band"
+              >
+                {{ difficultyLabel(tier) }}：项数 {{ band.terms.join('/') }} · 操作数 ≤
+                {{ band.max_operand }} · 结果 ≤ {{ band.max_result }}
+              </span>
+            </p>
+          </details>
+        </div>
+      </div>
+    </div>
+
+    <div class="blk">
       <header>📚 已入库片段（{{ fragments.length }} 条）</header>
       <div class="blk-body">
         <label class="inline">
@@ -391,4 +528,12 @@ onMounted(() => {
 .fragment + .fragment { border-top: 1px solid var(--line); }
 .frag-head { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: baseline; }
 .frag-text { margin: 0.25rem 0 0; font-size: var(--meta2); white-space: pre-wrap; }
+
+.pkg { border-top: 1px solid var(--line); padding: 0.5rem 0; }
+.pkg:first-of-type { border-top: none; }
+.pkg-head { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: baseline; margin-bottom: 0.375rem; }
+.pkg-body { margin-top: 0.375rem; font-size: var(--meta2); }
+.pkg-body > summary { cursor: pointer; min-height: 2rem; }
+.pkg-questions { margin: 0.375rem 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.25rem; }
+.pkg-band { display: inline-block; margin-right: 0.75rem; }
 </style>

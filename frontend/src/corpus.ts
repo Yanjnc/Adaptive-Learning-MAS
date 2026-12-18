@@ -73,6 +73,48 @@ export interface CorpusFragments {
   total: number
 }
 
+export interface PointPackageQuestion {
+  id?: string
+  stem: string
+  answer: number
+  difficulty: string
+}
+
+export interface PointPackageBand {
+  terms: number[]
+  max_operand: number
+  max_result: number
+}
+
+export interface PointPackagePayload {
+  example: { id?: string; stem: string; explanation: string }
+  questions: PointPackageQuestion[]
+  difficulty_bands: Record<string, PointPackageBand>
+}
+
+export interface CorpusPointPackage {
+  knowledge_point_id: string
+  knowledge_point_name: string
+  /** missing / pending / accepted / rejected。 */
+  status: string
+  payload: PointPackagePayload | null
+  created_at: string | null
+  reviewed_at: string | null
+}
+
+export interface PointPackages {
+  items: CorpusPointPackage[]
+  total: number
+}
+
+export interface PointPackageAcceptResult {
+  knowledge_point_id: string
+  status: string
+  message: string
+  needs_graph_refresh: boolean
+  reviewed_at: string
+}
+
 /** 上传一份教材/课表文件；扩展名与抽文本失败的校验都在后端，错误直接可读。 */
 export async function uploadCorpusFile(file: File): Promise<CorpusUploadResult> {
   const content_base64 = await readAsBase64(file)
@@ -111,6 +153,33 @@ export async function listCorpusFragments(pointId: string | null): Promise<Corpu
   const query =
     pointId === null ? '' : `?knowledge_point_id=${encodeURIComponent(pointId)}`
   return (await apiRequest<CorpusFragments>(`/guide/corpus/fragments${query}`)).items
+}
+
+export async function listPointPackages(): Promise<CorpusPointPackage[]> {
+  return (await apiRequest<PointPackages>('/guide/corpus/knowledge-points')).items
+}
+
+export async function generatePointPackage(pointId: string): Promise<CorpusPointPackage> {
+  return apiRequest<CorpusPointPackage>(
+    `/guide/corpus/knowledge-points/${encodeURIComponent(pointId)}/package`,
+    { method: 'POST' },
+  )
+}
+
+export async function acceptPointPackage(pointId: string): Promise<PointPackageAcceptResult> {
+  return apiRequest<PointPackageAcceptResult>(
+    `/guide/corpus/knowledge-points/${encodeURIComponent(pointId)}/package/accept`,
+    { method: 'POST', body: {} },
+  )
+}
+
+export async function rejectPointPackage(
+  pointId: string,
+): Promise<{ knowledge_point_id: string; status: string; reviewed_at: string }> {
+  return apiRequest(
+    `/guide/corpus/knowledge-points/${encodeURIComponent(pointId)}/package/reject`,
+    { method: 'POST' },
+  )
 }
 
 /** FileReader 读 data URL；去掉 `data:...;base64,` 前缀就是后端要的正文。 */

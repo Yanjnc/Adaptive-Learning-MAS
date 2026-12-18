@@ -11,10 +11,21 @@ import re
 from dataclasses import dataclass
 
 _FULL_WIDTH = str.maketrans(
-    {"＋": "+", "－": "-", "−": "-", "＝": "=", "？": "?", "，": ",", "　": " "}
+    {
+        "＋": "+",
+        "－": "-",
+        "−": "-",
+        "＝": "=",
+        "？": "?",
+        "，": ",",
+        "　": " ",
+        "*": "×",
+        "/": "÷",
+        "／": "÷",
+    }
 )
 _NUMBER = re.compile(r"\d+")
-_EXPR_TOKEN = re.compile(r"\d+|[+\-]")
+_EXPR_TOKEN = re.compile(r"\d+|[+\-×÷?]")
 
 
 @dataclass(frozen=True)
@@ -48,8 +59,7 @@ def _inspect_single(part: str) -> Arithmetic:
         return Arithmetic(operands=operands, results=results, answer=results[-1])
 
     total = int(right)
-    known = _only_number(left)
-    answer = total - known
+    known, answer = _solve_unknown(left, total)
     return Arithmetic(operands=(known, answer), results=(total,), answer=answer)
 
 
@@ -70,18 +80,71 @@ def _inspect_relation(given: str, target: str) -> Arithmetic:
 
 def _evaluate(expression: str) -> tuple[tuple[int, ...], tuple[int, ...]]:
     tokens = _tokens(expression)
-    value = int(tokens[0])
-    operands = [value]
+    assert all(token.isdigit() for token in tokens[::2]), f"表达式无法解析: {expression!r}"
+    operands = tuple(int(token) for token in tokens[::2])
+    terms: list[int] = []
+    additive_ops: list[str] = []
     results: list[int] = []
-    index = 1
-    while index < len(tokens):
-        operator = tokens[index]
-        operand = int(tokens[index + 1])
-        operands.append(operand)
-        value = value + operand if operator == "+" else value - operand
+    current = operands[0]
+    for operator, operand in zip(tokens[1::2], operands[1:], strict=True):
+        if operator in {"×", "÷"}:
+            current = _apply(operator, current, operand)
+            results.append(current)
+        else:
+            terms.append(current)
+            additive_ops.append(operator)
+            current = operand
+    terms.append(current)
+    value = terms[0]
+    for operator, operand in zip(additive_ops, terms[1:], strict=True):
+        value = _apply(operator, value, operand)
         results.append(value)
-        index += 2
-    return tuple(operands), tuple(results)
+    return operands, tuple(results)
+
+
+def _apply(operator: str, left: int, right: int) -> int:
+    if operator == "+":
+        return left + right
+    if operator == "-":
+        return left - right
+    if operator == "×":
+        return left * right
+    assert right != 0 and left % right == 0, f"除法不合法: {left} ÷ {right}"
+    return left // right
+
+
+def _solve_unknown(expression: str, total: int) -> tuple[int, int]:
+    tokens = _tokens(expression)
+    assert len(tokens) == 3 and tokens[1] in {"+", "-", "×", "÷"}, (
+        f"未知数题结构无法识别: {expression!r}"
+    )
+    left, operator, right = tokens
+    if left == "?":
+        assert right.isdigit()
+        known = int(right)
+        if operator == "+":
+            answer = total - known
+        elif operator == "-":
+            answer = total + known
+        elif operator == "×":
+            assert known != 0 and total % known == 0
+            answer = total // known
+        else:
+            answer = total * known
+    else:
+        assert right == "?" and left.isdigit()
+        known = int(left)
+        if operator == "+":
+            answer = total - known
+        elif operator == "-":
+            answer = known - total
+        elif operator == "×":
+            assert known != 0 and total % known == 0
+            answer = total // known
+        else:
+            assert total != 0 and known % total == 0
+            answer = known // total
+    return known, answer
 
 
 def _tokens(expression: str) -> list[str]:
