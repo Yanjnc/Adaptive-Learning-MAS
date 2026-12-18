@@ -1,0 +1,287 @@
+"""批量模拟学生评估：真实学习循环、报告结构、指标复算与可复现性。"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+
+from app.config import load_config
+from app.content import load_knowledge_graph
+from app.evaluation_cli import main
+from app.models import AnswerRecord, Difficulty, KnowledgePoint
+from app.providers import LLMProvider, LLMRequest
+from app.providers.offline import OfflineProvider
+from app.simulated_evaluation import (
+    EvaluationConfig,
+    EvaluationReport,
+    render_markdown,
+    run_batch_evaluation,
+    summarize_student,
+)
+from app.simulated_student import ErrorPattern, SimulatedStudentConfig
+
+ADAPTIVE_PATH = [
+    "add-within-10",
+    "subtract-within-10",
+    "make-ten",
+    "add-within-20-no-carry",
+    "subtract-within-20-no-borrow",
+    "add-within-20-carry",
+    "subtract-within-20-borrow",
+    "add-subtract-relation",
+    "solve-unknown-addend",
+    "mixed-within-20",
+]
+
+
+class RecordingProvider(LLMProvider):
+    """记录经 provider 缝隙发出的请求，内部委托给离线 provider。"""
+
+    def __init__(self, inner: LLMProvider) -> None:
+        self._inner = inner
+        self.agents: list[str] = []
+
+    @property
+    def provider_name(self) -> str:
+        return self._inner.provider_name
+
+    def complete(self, request: LLMRequest) -> str:
+        self.agents.append(request.agent)
+        return self._inner.complete(request)
+
+
+def _record(
+    point_id: str,
+    difficulty: Difficulty,
+    correct: bool,
+    index: int,
+) -> AnswerRecord:
+    return AnswerRecord(
+        learner_id="learner-x",
+        question_id=f"gen:{point_id}:{difficulty.value}:{index}",
+        question_stem="4 + 3 = ?",
+        knowledge_point=KnowledgePoint(id=point_id, name=point_id),
+        difficulty=difficulty,
+        answer="7" if correct else "8",
+        correct=correct,
+        answered_at="2026-12-18T00:00:00+00:00",
+    )
+
+
+def test_batch_evaluation_drives_real_learning_loop_and_builds_report(tmp_path: Path) -> None:
+    """批量运行真实走诊断→规划→练习→判分，产出含配置与汇总指标的完整报告。"""
+    provider = RecordingProvider(OfflineProvider())
+    config = EvaluationConfig(
+        students=2,
+        level=1.0,
+        error_pattern=ErrorPattern.NONE,
+        rounds=30,
+        seed=42,
+    )
+
+    report = run_batch_evaluation(
+        config,
+        question_provider=provider,
+        database_path=tmp_path / "eval.sqlite3",
+    )
+
+    assert isinstance(report, EvaluationReport)
+    assert report.config.evaluation == config
+    assert report.config.question_provider == "offline"
+    assert report.config.student_provider == "offline"
+    assert report.config.app_config == load_config()
+    assert "question_gen" in provider.agents
+    assert "simulated_student" in provider.agents
+    assert provider.agents.count("simulated_student") == config.students * config.rounds
+
+    assert len(report.students) == 2
+    for student in report.students:
+        assert len(student.records) == 30
+        assert student.metrics.total_answers == 30
+        assert student.metrics.accuracy == 1.0
+        assert student.metrics.completed is True
+        assert student.metrics.mastered_points == student.metrics.total_points == 10
+        assert student.metrics.rounds_to_completion == 30
+        assert student.metrics.path == ADAPTIVE_PATH
+        assert student.metrics.prerequisite_violations == 0
+        assert student.metrics.final_mean_mastery == pytest.approx(1.0)
+        assert student.metrics.mastery_gain == pytest.approx(0.5)
+        assert student.records[0].knowledge_point == "add-within-10"
+        assert student.records[-1].knowledge_point == "mixed-within-20"
+
+    assert report.metrics.total_students == 2
+    assert report.metrics.total_answers == 60
+    assert report.metrics.accuracy == 1.0
+    assert report.metrics.mastery.completion_rate == 1.0
+    assert report.metrics.mastery.mean_final_mastery == pytest.approx(1.0)
+    assert report.metrics.mastery.mean_rounds_to_completion == 30.0
+    assert report.metrics.path_planning.prerequisite_violation_rate == 0.0
+    assert report.metrics.path_planning.mean_points_visited == 10.0
+
+    markdown = render_markdown(report)
+    assert "# 模拟学生评估报告" in markdown
+    assert "## 运行配置" in markdown
+    assert "## 汇总指标" in markdown
+    assert "add-within-10" in markdown
+    assert "mixed-within-20" in markdown
+
+
+def test_error_pattern_changes_learning_outcomes(tmp_path: Path) -> None:
+    """错误模式配置生效：总答错停在入口点，全对沿先修路径推进。"""
+    failing = run_batch_evaluation(
+        EvaluationConfig(
+            students=1,
+            level=1.0,
+            error_pattern=ErrorPattern.ALWAYS_WRONG,
+            rounds=6,
+            seed=7,
+        ),
+        question_provider=OfflineProvider(),
+        database_path=tmp_path / "failing.sqlite3",
+    )
+    passing = run_batch_evaluation(
+        EvaluationConfig(
+            students=1,
+            level=1.0,
+            error_pattern=ErrorPattern.NONE,
+            rounds=6,
+            seed=7,
+        ),
+        question_provider=OfflineProvider(),
+        database_path=tmp_path / "passing.sqlite3",
+    )
+
+    fail_metrics = failing.students[0].metrics
+    assert fail_metrics.accuracy == 0.0
+    assert fail_metrics.mastered_points == 0
+    assert fail_metrics.completed is False
+    assert fail_metrics.rounds_to_completion is None
+    assert fail_metrics.path == ["add-within-10"]
+    assert fail_metrics.difficulty_distribution["low"] > 0
+
+    pass_metrics = passing.students[0].metrics
+    assert pass_metrics.accuracy == 1.0
+    assert pass_metrics.mastered_points == 2
+    assert pass_metrics.completed is False
+    assert pass_metrics.path == ["add-within-10", "subtract-within-10"]
+
+
+def test_report_metrics_are_recomputable_from_records(tmp_path: Path) -> None:
+    """报告里的正确率、难度分布、难度贴合度与掌握度曲线可由记录独立复算。"""
+    report = run_batch_evaluation(
+        EvaluationConfig(
+            students=2,
+            level=0.5,
+            error_pattern=ErrorPattern.RANDOM,
+            rounds=12,
+            seed=123,
+        ),
+        question_provider=OfflineProvider(),
+        database_path=tmp_path / "recompute.sqlite3",
+    )
+
+    for student in report.students:
+        records = student.records
+        metrics = student.metrics
+        total = len(records)
+        assert metrics.total_answers == total
+        assert metrics.accuracy == pytest.approx(sum(r.correct for r in records) / total)
+
+        distribution = {"low": 0, "medium": 0, "high": 0}
+        for record in records:
+            distribution[record.difficulty.value] += 1
+        assert metrics.difficulty_distribution == distribution
+
+        scores = {"low": 0.0, "medium": 0.5, "high": 1.0}
+        expected_fit = 1.0 - sum(
+            abs(scores[record.difficulty.value] - student.config.level) for record in records
+        ) / len(records)
+        assert metrics.difficulty_fit == pytest.approx(expected_fit)
+
+        assert metrics.mastery_curve[0].round == 0
+        assert metrics.mastery_curve[0].mean_mastery == pytest.approx(0.5)
+        assert len(metrics.mastery_curve) == total + 1
+        assert metrics.mastery_curve[-1].mean_mastery == pytest.approx(metrics.final_mean_mastery)
+        assert metrics.mastery_gain == pytest.approx(
+            metrics.final_mean_mastery - metrics.mastery_curve[0].mean_mastery
+        )
+        assert metrics.mastered_rate == pytest.approx(metrics.mastered_points / 10)
+
+    dumped = report.model_dump(mode="json")
+    assert dumped["config"]["evaluation"]["seed"] == 123
+    assert len(dumped["students"]) == 2
+
+
+def test_report_is_reproducible_with_fixed_seed(tmp_path: Path) -> None:
+    """固定种子与确定性离线 provider 下，两次运行的 JSON 与 Markdown 完全一致。"""
+    config = EvaluationConfig(
+        students=2,
+        level=0.5,
+        error_pattern=ErrorPattern.RANDOM,
+        rounds=15,
+        seed=2026,
+    )
+
+    first = run_batch_evaluation(
+        config,
+        question_provider=OfflineProvider(),
+        database_path=tmp_path / "first.sqlite3",
+    )
+    second = run_batch_evaluation(
+        config,
+        question_provider=OfflineProvider(),
+        database_path=tmp_path / "second.sqlite3",
+    )
+
+    assert first.model_dump(mode="json") == second.model_dump(mode="json")
+    assert render_markdown(first) == render_markdown(second)
+
+
+def test_summarize_student_counts_prerequisite_violations() -> None:
+    """路径规划指标：先修未达标就练后续知识点，计为前置违规。"""
+    graph = load_knowledge_graph()
+    config = load_config()
+    student_config = SimulatedStudentConfig(level=1.0, error_pattern=ErrorPattern.NONE, seed=1)
+    records: Sequence[AnswerRecord] = [
+        _record("subtract-within-10", Difficulty.MEDIUM, True, 0),
+    ]
+
+    metrics = summarize_student(graph, config, student_config, records)
+
+    assert metrics.prerequisite_violations == 1
+    assert metrics.prerequisite_violation_rate == 1.0
+    assert metrics.path == ["subtract-within-10"]
+
+
+def test_cli_main_writes_json_and_markdown_offline(tmp_path: Path) -> None:
+    """CLI 默认离线 provider 可配置参数并写出 JSON 与 Markdown 报告。"""
+    exit_code = main(
+        [
+            "--students",
+            "1",
+            "--level",
+            "1.0",
+            "--error-pattern",
+            "none",
+            "--rounds",
+            "6",
+            "--seed",
+            "7",
+            "--output-dir",
+            str(tmp_path),
+        ]
+    )
+
+    assert exit_code == 0
+    json_path = tmp_path / "simulated_eval_report.json"
+    markdown_path = tmp_path / "simulated_eval_report.md"
+    assert json_path.exists()
+    assert markdown_path.exists()
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    assert payload["config"]["evaluation"]["students"] == 1
+    assert payload["config"]["evaluation"]["error_pattern"] == "none"
+    assert payload["metrics"]["accuracy"] == 1.0
+    assert "# 模拟学生评估报告" in markdown_path.read_text(encoding="utf-8")

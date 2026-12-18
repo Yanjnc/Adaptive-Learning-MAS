@@ -156,7 +156,10 @@ def test_draft_comes_from_the_llm_grounded_in_mastery_and_the_schedule_note(
     prompt = provider.calls[-1].user
     assert "角色: 任务建议" in prompt
     assert "系统规划的下一个知识点: subtract-within-10" in prompt
-    assert "add-within-10 | 10以内加法 | 掌握度 1.00（已练 3 题，对 3 题） | 已掌握" in prompt
+    assert "掌握度算法: elo" in prompt
+    assert "ELO 参数: K=64" in prompt
+    assert "滑动窗口题数" not in prompt
+    assert "add-within-10 | 10以内加法 | 掌握度 0.91（已练 3 题，对 3 题） | 已掌握" in prompt
     assert "subtract-within-10 | 10以内减法 | 尚未练过 | 可以布置" in prompt
     # 先修没达标的知识点不在可布置范围里：AI 挑了也会被校验门退回。
     assert "add-within-20-carry | 20以内进位加法 | 尚未练过 | 先修未达标" in prompt
