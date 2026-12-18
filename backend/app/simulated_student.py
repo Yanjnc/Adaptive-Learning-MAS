@@ -40,6 +40,14 @@ class ErrorPattern(StrEnum):
     """总是答错（下限基线）。"""
 
 
+_PATTERN_DESCRIPTIONS: dict[ErrorPattern, str] = {
+    ErrorPattern.NONE: "稳定发挥，全部答对",
+    ErrorPattern.RANDOM: "按水平概率随机失误",
+    ErrorPattern.PERIODIC: "按水平折算的间隔周期性粗心答错",
+    ErrorPattern.ALWAYS_WRONG: "总是答错",
+}
+
+
 class SimulatedStudentConfig(BaseModel):
     """单个模拟学生的配置。"""
 
@@ -71,6 +79,7 @@ class SimulatedStudent:
                 "角色: 模拟学生",
                 f"水平: {self._config.level:.2f}",
                 f"错误模式: {self._config.error_pattern.value}",
+                f"错误模式说明: {_PATTERN_DESCRIPTIONS[self._config.error_pattern]}",
                 f"作答序号: {attempt_index}",
                 f"随机种子: {self._config.seed}",
                 f"知识点: {question.knowledge_point.id}",
