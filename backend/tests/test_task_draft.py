@@ -45,6 +45,24 @@ LEARNING_PATH = [
     "add-subtract-relation",
     "solve-unknown-addend",
     "mixed-within-20",
+    "round-ten-add-subtract",
+    "two-digit-plus-one-no-carry",
+    "two-digit-minus-one-no-borrow",
+    "two-digit-plus-one-carry",
+    "two-digit-add-two-digit-no-carry",
+    "two-digit-minus-one-borrow",
+    "two-digit-sub-two-digit-no-borrow",
+    "two-digit-add-two-digit-carry",
+    "two-digit-sub-two-digit-borrow",
+    "add-subtract-within-100",
+    "solve-unknown-within-100",
+    "multiplication-basic",
+    "multiplication-7-9",
+    "solve-unknown-factor",
+    "division-basic",
+    "solve-unknown-dividend",
+    "solve-unknown-divisor",
+    "mixed-multiply-divide",
 ]
 
 
@@ -85,16 +103,20 @@ def answer(client: TestClient, value: str, times: int = 1) -> None:
 
 
 def master_the_whole_graph(client: TestClient) -> None:
-    """把十个知识点依次练到掌握，再在最末的知识点上多答一道。"""
+    """把全部知识点依次练到掌握，再在最末的知识点上多答一道。"""
     for _ in LEARNING_PATH:
         answer(client, "3", times=3)
     answer(client, "3")
 
 
+# 三项运算的知识点：上面的两项题面过不了它们的难度带，单独给一道三项、答案仍为 3 的题。
+THREE_TERM_POINTS = {"mixed-within-20", "add-subtract-within-100", "mixed-multiply-divide"}
+
+
 def question_script() -> list[str]:
     """走完整条学习路径所需的出题响应，一道题一份：每个知识点三题，末尾多一道。"""
     per_point = [
-        MIXED_QUESTION if point == "mixed-within-20" else QUESTION for point in LEARNING_PATH
+        MIXED_QUESTION if point in THREE_TERM_POINTS else QUESTION for point in LEARNING_PATH
     ]
     return [item for item in per_point for _ in range(3)] + [MIXED_QUESTION]
 

@@ -27,9 +27,20 @@ _SIMPLE_ADDITION = re.compile(r"^(\d+) \+ (\d+) = \?$")
 _UNKNOWN_ON_LEFT = re.compile(r"^\? \+ (\d+) = (\d+)$")
 _UNKNOWN_ON_RIGHT = re.compile(r"^(\d+) \+ \? = (\d+)$")
 _FULL_WIDTH = str.maketrans(
-    {"＋": "+", "－": "-", "−": "-", "＝": "=", "？": "?", "，": ",", "　": " "}
+    {
+        "＋": "+",
+        "－": "-",
+        "−": "-",
+        "＝": "=",
+        "？": "?",
+        "，": ",",
+        "　": " ",
+        "*": "×",
+        "/": "÷",
+        "／": "÷",
+    }
 )
-_TOKEN = re.compile(r"\d+|[+\-?]")
+_TOKEN = re.compile(r"\d+|[+\-×÷?]")
 
 
 class ReferenceVariantProvider(LLMProvider):
@@ -125,23 +136,76 @@ def _part_steps(part: str) -> list[str]:
 
 
 def _chain_steps(left: str) -> list[str]:
+    """按四则优先级把表达式写成逐等式步骤；同级从左到右。"""
     tokens = _tokens(left)
+    assert len(tokens) >= 3 and len(tokens) % 2 == 1, f"表达式无法解析: {left!r}"
+    operands = [int(token) for token in tokens[::2]]
+    operators = tokens[1::2]
     steps: list[str] = []
-    value = int(tokens[0])
-    index = 1
-    while index < len(tokens):
-        operator = tokens[index]
-        operand = int(tokens[index + 1])
-        result = value + operand if operator == "+" else value - operand
+    terms: list[int] = []
+    additive_ops: list[str] = []
+    current = operands[0]
+    for operator, operand in zip(operators, operands[1:], strict=True):
+        if operator in {"×", "÷"}:
+            result = _apply(operator, current, operand)
+            steps.append(f"{current} {operator} {operand} = {result}")
+            current = result
+        else:
+            terms.append(current)
+            additive_ops.append(operator)
+            current = operand
+    terms.append(current)
+    value = terms[0]
+    for operator, operand in zip(additive_ops, terms[1:], strict=True):
+        result = _apply(operator, value, operand)
         steps.append(f"{value} {operator} {operand} = {result}")
         value = result
-        index += 2
     return steps
 
 
 def _unknown_steps(left: str, total: int) -> list[str]:
-    known = next(int(token) for token in _tokens(left) if token.isdigit())
-    return [f"{total} - {known} = {total - known}"]
+    tokens = _tokens(left)
+    assert len(tokens) == 3 and tokens[1] in {"+", "-", "×", "÷"}, f"未知数题结构无法识别: {left!r}"
+    if tokens[0] == "?":
+        operator, known = tokens[1], int(tokens[2])
+        if operator == "+":
+            answer = total - known
+            step = f"{total} - {known} = {answer}"
+        elif operator == "-":
+            answer = total + known
+            step = f"{total} + {known} = {answer}"
+        elif operator == "×":
+            answer = total // known
+            step = f"{total} ÷ {known} = {answer}"
+        else:
+            answer = total * known
+            step = f"{total} × {known} = {answer}"
+    else:
+        known, operator = int(tokens[0]), tokens[1]
+        if operator == "+":
+            answer = total - known
+            step = f"{total} - {known} = {answer}"
+        elif operator == "-":
+            answer = known - total
+            step = f"{known} - {total} = {answer}"
+        elif operator == "×":
+            answer = total // known
+            step = f"{total} ÷ {known} = {answer}"
+        else:
+            answer = known // total
+            step = f"{known} ÷ {total} = {answer}"
+    return [step]
+
+
+def _apply(operator: str, left: int, right: int) -> int:
+    if operator == "+":
+        return left + right
+    if operator == "-":
+        return left - right
+    if operator == "×":
+        return left * right
+    assert right != 0 and left % right == 0, f"除法不合法: {left} ÷ {right}"
+    return left // right
 
 
 def _tokens(expression: str) -> list[str]:
