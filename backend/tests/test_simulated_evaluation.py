@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Sequence
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -286,6 +288,41 @@ def test_report_is_reproducible_with_fixed_seed(tmp_path: Path) -> None:
     assert render_markdown(first) == render_markdown(second)
 
 
+def test_rerunning_on_same_database_path_does_not_accumulate_records(tmp_path: Path) -> None:
+    """显式传入同一 database_path 连跑两次：报告一致且该批 learner 的记录不累积。"""
+    config = EvaluationConfig(
+        students=2,
+        level=0.5,
+        error_pattern=ErrorPattern.RANDOM,
+        rounds=12,
+        seed=99,
+    )
+    database = tmp_path / "same.sqlite3"
+
+    first = run_batch_evaluation(
+        config,
+        question_provider=OfflineProvider(),
+        database_path=database,
+    )
+    second = run_batch_evaluation(
+        config,
+        question_provider=OfflineProvider(),
+        database_path=database,
+    )
+
+    assert first.model_dump(mode="json") == second.model_dump(mode="json")
+    assert render_markdown(first) == render_markdown(second)
+    with closing(sqlite3.connect(database)) as connection:
+        for student in second.students:
+            count = connection.execute(
+                "SELECT COUNT(*) FROM answer_records WHERE learner_id = ?",
+                (student.learner_id,),
+            ).fetchone()[0]
+            assert count == config.rounds
+        total = connection.execute("SELECT COUNT(*) FROM answer_records").fetchone()[0]
+        assert total == config.students * config.rounds
+
+
 def test_markdown_shows_sliding_window_config_when_selected(tmp_path: Path) -> None:
     """Markdown 运行配置按所选算法展示：滑动窗口模式写窗口大小，不写 ELO 参数。"""
     report = run_batch_evaluation(
@@ -522,6 +559,59 @@ def test_comparison_report_is_reproducible_with_fixed_seed(tmp_path: Path) -> No
 
     assert first.model_dump(mode="json") == second.model_dump(mode="json")
     assert render_comparison_markdown(first) == render_comparison_markdown(second)
+
+
+@pytest.mark.parametrize("provider_kind", ["fake", "offline"])
+def test_cli_accepts_fake_and_offline_provider_aliases(tmp_path: Path, provider_kind: str) -> None:
+    """--provider fake 保持兼容，--provider offline 是同一离线 provider 的显式别名。"""
+    exit_code = main(
+        [
+            "--students",
+            "1",
+            "--level",
+            "1.0",
+            "--error-pattern",
+            "none",
+            "--rounds",
+            "3",
+            "--seed",
+            "7",
+            "--provider",
+            provider_kind,
+            "--output-dir",
+            str(tmp_path),
+        ]
+    )
+
+    assert exit_code == 0
+    payload = json.loads((tmp_path / "simulated_eval_report.json").read_text(encoding="utf-8"))
+    assert payload["config"]["question_provider"] == "offline"
+    assert payload["config"]["student_provider"] == "offline"
+
+
+def test_cli_compare_reports_missing_deepseek_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """compare 模式延迟到工厂里构造 provider：缺 key 同样回退出码 2 而不是抛异常。"""
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+
+    exit_code = main(
+        [
+            "--students",
+            "1",
+            "--rounds",
+            "3",
+            "--algorithm",
+            "compare",
+            "--provider",
+            "deepseek",
+            "--output-dir",
+            str(tmp_path),
+        ]
+    )
+
+    assert exit_code == 2
+    assert not (tmp_path / "simulated_eval_comparison.json").exists()
 
 
 def test_cli_compare_runs_both_algorithms_offline(tmp_path: Path) -> None:

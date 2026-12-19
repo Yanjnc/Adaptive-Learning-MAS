@@ -124,7 +124,7 @@ cd frontend && npm ci && npm run dev
 详细步骤、命令与验收对照见 [`docs/phase-2-local-demo.md`](docs/phase-2-local-demo.md)。要点：
 
 1. **课本导入闭环**：`./start-dev.sh` 启动后进入指导者端「教材语料」上传教材/课表（AI 草案与题包生成需 `DEEPSEEK_API_KEY`；无 key 时上传降级为只切片段、题包生成回 503）→ 逐条审核接受知识点/先修边/教材片段/映射 → 为新知识点生成题包（例题 + 低/中/高三档题 + 难度带）→ 审核接受后新知识点合并进图谱并进入学习循环（指导者端「任务」可布置给已绑定学习者；总览可查看答题记录明细）。
-2. **默认 28 知识点图谱**：`GET /api/knowledge-graph` 返回 28 个知识点 / 36 条先修边，覆盖 20 以内、100 以内加减法与表内乘除法。
+2. **默认 28 知识点图谱**：`GET /api/knowledge-graph` 返回 28 个知识点 / 36 条先修边，覆盖 20 以内、100 以内加减法与表内乘除法。基线 28 点随内容骨架提交，入库前与导入题包走同一套校验门（例题可被降级路径解析且等式有合法整数解、每道题过算式校验门、三档题与难度带齐全）；后续可继续通过课本导入闭环接受新知识点题包来扩充图谱，`tests/test_content.py` 逐点核验这套规则。
 3. **掌握度 v2 与到期复习**：默认 ELO + 遗忘曲线；`/api/progress` 每个知识点带 `rating`、`retention`、`review_due`。搁置超过半衰期（默认 7 天）后掌握度跌破阈值的知识点进入复习安排并优先被路径规划选中；本地快速演示可用 `ADAPTIVE_MATH_CONFIG` 临时调小 `elo_half_life_days`，确定性验证见 `tests/test_forgetting_review.py`。
 4. **模拟学生评估与算法对比**：运行下方离线 CLI，归档报告位于 [`docs/evaluation/phase-2/`](docs/evaluation/phase-2/README.md)。
 
@@ -173,8 +173,8 @@ cd frontend && npm ci && npm run dev
 | POST | `/guide/corpus/drafts/{draft_id}/reject` | 拒绝草案；已接受的不能改判拒绝（409） |
 | GET | `/guide/corpus/fragments` | 已入库教材片段与知识点映射，可按 `knowledge_point_id` 过滤 |
 | GET | `/guide/corpus/knowledge-points` | 已登记新知识点及题包状态（缺失/待审/已启用/已拒绝） |
-| POST | `/guide/corpus/knowledge-points/{point_id}/package` | 为新知识点生成题包（例题 + 三档题 + 难度带），落为待审核 |
-| POST | `/guide/corpus/knowledge-points/{point_id}/package/accept` | 接受并启用题包；成功后新知识点进入图谱与学习循环 |
+| POST | `/guide/corpus/knowledge-points/{point_id}/package` | 为新知识点生成题包（例题 + 三档题 + 难度带），落为待审核；provider 异常或输出不合规重试一次，仍失败记系统日志并回 503 |
+| POST | `/guide/corpus/knowledge-points/{point_id}/package/accept` | 接受并启用题包；已拒绝的题包需先重新生成（409）；成功后新知识点进入图谱与学习循环 |
 | POST | `/guide/corpus/knowledge-points/{point_id}/package/reject` | 拒绝待审题包；已启用的不能改判拒绝（409） |
 
 系统组其余端点：变式题审核 `GET /guide/questions`、`GET /guide/questions/stats`、`POST /guide/questions/{question_id}/review`；Token 统计 `GET /guide/token-stats`；系统日志 `GET /guide/logs`。
@@ -291,7 +291,7 @@ SQLite 表（`backend/app/db.py`）：
 - `system_logs`：结构化系统日志——降级事件、provider 错误、5xx、`corpus_extract`、`point_package`、`graph_merged_failed` 等。
 - 教材语料与课本导入闭环：`corpus_uploads`（上传原文）、`corpus_drafts`（待审/已接受/已拒绝草案）、`corpus_fragments`（已入库教材片段）、`knowledge_fragment_links`（知识点↔片段映射）、`extra_knowledge_points`（只登记的新知识点）、`extra_graph_edges`（扩展先修边）、`extra_point_packages`（新知识点题包：`pending` / `accepted` / `rejected`）。**只有 `accepted` 题包会由图谱加载合并进 `KnowledgeGraph`**，拒绝或损坏题包不影响基线图谱。
 
-内容骨架是人工整理的 28 个**知识点** / 36 条先修边 / 每点三档参考题、例题与难度带：`backend/app/data/knowledge_graph.json`。
+内容骨架是人工整理的 28 个**知识点** / 36 条先修边 / 每点三档参考题、例题与难度带：`backend/app/data/knowledge_graph.json`。这 28 个点入库时按与导入题包相同的校验门校验（例题可降级且等式有合法整数解、每题过算式校验门、三档与难度带齐全），之后也可继续用课本导入闭环扩充。
 
 ## 离线模拟学生评估与掌握度算法对比
 
@@ -313,6 +313,7 @@ cd backend
 Windows 下把 `./.venv/bin/python` 换成 `./.venv/Scripts/python.exe`。
 
 - `--algorithm elo | sliding_window | compare`：指定单算法或并行对比；缺省沿用集中配置。
+- `--provider fake | offline | deepseek`：`fake`（默认，兼容旧用法）与 `offline` 都构造离线 `OfflineProvider`（报告里的 provider 名为 `offline`）；`deepseek` 需配置 `DEEPSEEK_API_KEY`。
 - 对比报告在同一批模拟学生（相同数量、水平、错误模式、轮次与种子）上分别运行两种算法，
   每次运行使用独立 SQLite 与新建 provider；包含运行配置、算法参数、汇总指标对比
   （差值 = `elo - sliding_window`）与各模拟学生对比，指标可由逐轮记录复算。
@@ -322,7 +323,7 @@ Windows 下把 `./.venv/bin/python` 换成 `./.venv/Scripts/python.exe`。
 
 ```bash
 cd backend
-./.venv/bin/python -m pytest -q                       # 495 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
+./.venv/bin/python -m pytest -q                       # 508 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
 ./.venv/bin/python -m mypy --strict app tests
 ./.venv/bin/python -m ruff check app tests
 ./.venv/bin/python -m ruff format --check app tests

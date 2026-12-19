@@ -25,6 +25,7 @@ import {
   type CorpusFragment,
   type CorpusPointPackage,
   type CorpusUploadSummary,
+  type PointPackageStatus,
 } from '../../corpus'
 import { ApiError } from '../../http'
 
@@ -104,7 +105,7 @@ function statusTag(status: string): { label: string; kind: string } {
   return { label: '待审核', kind: 'warn' }
 }
 
-function packageStatusTag(status: string): { label: string; kind: string } {
+function packageStatusTag(status: PointPackageStatus): { label: string; kind: string } {
   if (status === 'accepted') return { label: '已启用', kind: 'ok' }
   if (status === 'rejected') return { label: '已拒绝', kind: 'bad' }
   if (status === 'pending') return { label: '待审核', kind: 'warn' }

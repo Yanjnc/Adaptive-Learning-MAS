@@ -17,6 +17,15 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.arithmetic import (
+    FULL_WIDTH,
+    TOKEN,
+    InvalidArithmetic,
+    apply_operator,
+    evaluate_precedence,
+    solve_unknown_operand,
+)
+
 
 class QuestionInvalid(ValueError):
     """题目不合法：解析失败、算式不成立、数值越界或档位不符。"""
@@ -63,21 +72,6 @@ class _Equation:
     stated: int | None
 
 
-_FULL_WIDTH = str.maketrans(
-    {
-        "＋": "+",
-        "－": "-",
-        "−": "-",
-        "＝": "=",
-        "？": "?",
-        "，": ",",
-        "　": " ",
-        "*": "×",
-        "/": "÷",
-        "／": "÷",
-    }
-)
-_EXPR_TOKEN = re.compile(r"\d+|[?+\-×÷]")
 # 解题步骤里的等式候选：数字/运算符/问号组成的连写，允许链式等号
 # （``? = 10 - 6 = 4``）。逗号、换行是步骤之间的分隔，不并进同一条候选，
 # 否则两条相邻等式会被拼成一个解析不了的式子。
@@ -128,7 +122,7 @@ def validate_solution(stem: str, answer: int, solution: str) -> None:
     if not isinstance(answer, int) or isinstance(answer, bool):
         raise QuestionInvalid(f"答案必须是整数: {answer!r}")
 
-    text = solution.translate(_FULL_WIDTH).strip()
+    text = solution.translate(FULL_WIDTH).strip()
     if not text:
         raise QuestionInvalid("解题步骤为空")
 
@@ -206,7 +200,7 @@ def _recompute(stem: str, band: DifficultyBand | None) -> int:
 
 def _split_parts(stem: str) -> list[str]:
     """按逗号拆成等式；全角标点先归一化，避免模型混用半角/全角。"""
-    normalized = stem.translate(_FULL_WIDTH).strip()
+    normalized = stem.translate(FULL_WIDTH).strip()
     parts = [part.strip() for part in normalized.split(",")]
     if any(not part for part in parts):
         raise QuestionInvalid(f"题面无法解析: {stem!r}")
@@ -230,7 +224,7 @@ def _parse_equation(text: str) -> _Equation:
 def _parse_expression(text: str) -> _Expression:
     """解析「操作数 (运算符 操作数)*」；拒绝字母、负数、连续运算符等。"""
     compact = "".join(text.split())
-    tokens = _EXPR_TOKEN.findall(compact)
+    tokens = TOKEN.findall(compact)
     if not tokens or "".join(tokens) != compact or len(tokens) % 2 == 0:
         raise QuestionInvalid(f"题面无法解析: {text!r}")
 
@@ -281,43 +275,25 @@ def evaluate(expression: _Expression, band: DifficultyBand | None = None) -> int
         _check_terms(expression, band)
         _check_operands(expression, band)
 
-    first = expression.operands[0]
-    assert first is not None
-    terms: list[int] = []
-    additive_ops: list[str] = []
-    current = first
-    for operator, operand in zip(expression.operators, expression.operands[1:], strict=True):
+    operands: list[int] = []
+    for operand in expression.operands:
         assert operand is not None
-        if operator in {"×", "÷"}:
-            current = _apply(operator, current, operand, band)
-        else:
-            terms.append(current)
-            additive_ops.append(operator)
-            current = operand
-    terms.append(current)
-
-    value = terms[0]
-    for operator, operand in zip(additive_ops, terms[1:], strict=True):
-        value = _apply(operator, value, operand, band)
+        operands.append(operand)
+    value, _ = evaluate_precedence(
+        tuple(operands),
+        expression.operators,
+        lambda operator, left, right: _apply(operator, left, right, band),
+    )
+    assert value is not None
     return value
 
 
 def _apply(operator: str, left: int, right: int, band: DifficultyBand | None) -> int:
     """执行一次二元运算；负数、除零、除不尽与超上限都判不成立。"""
-    if operator == "+":
-        value = left + right
-    elif operator == "-":
-        value = left - right
-    elif operator == "×":
-        value = left * right
-    else:
-        if right == 0:
-            raise QuestionInvalid("算式不成立: 除数不能为 0")
-        if left % right != 0:
-            raise QuestionInvalid("算式不成立: 除法不能整除")
-        value = left // right
-    if value < 0:
-        raise QuestionInvalid("算式不成立: 中间结果为负")
+    try:
+        value = apply_operator(operator, left, right)
+    except InvalidArithmetic as exc:
+        raise QuestionInvalid(f"算式不成立: {exc}") from exc
     if band is not None and value > band.max_result:
         raise QuestionInvalid(f"数值越界: 结果 {value} 超过难度档上限 {band.max_result}")
     return value
@@ -341,34 +317,16 @@ def solve_unknown(expression: _Expression, stated: int, band: DifficultyBand | N
     unknown_on_left = expression.operands[0] is None
     known = next(operand for operand in expression.operands if operand is not None)
     assert known is not None
-    answer = _inverse(operator, known, unknown_on_left, stated)
-    if answer < 0:
-        raise QuestionInvalid("算式不成立: 未知数为负")
+    try:
+        answer = solve_unknown_operand(operator, known, unknown_on_left, stated)
+    except InvalidArithmetic as exc:
+        raise QuestionInvalid(f"算式不成立: {exc}") from exc
     if band is not None:
         if stated > band.max_result:
             raise QuestionInvalid(f"数值越界: 结果 {stated} 超过难度档上限 {band.max_result}")
         if answer > band.max_operand:
             raise QuestionInvalid(f"数值越界: 未知数 {answer} 超过难度档上限 {band.max_operand}")
     return answer
-
-
-def _inverse(operator: str, known: int, unknown_on_left: bool, stated: int) -> int:
-    """已知一边与结果，反推未知数；除法必须整除。"""
-    if operator == "+":
-        return stated - known
-    if operator == "-":
-        return stated + known if unknown_on_left else known - stated
-    if operator == "×":
-        if known == 0 or stated % known != 0:
-            raise QuestionInvalid("算式不成立: 乘法反推不能整除")
-        return stated // known
-    if known == 0:
-        raise QuestionInvalid("算式不成立: 除数不能为 0")
-    if unknown_on_left:
-        return stated * known
-    if stated == 0 or known % stated != 0:
-        raise QuestionInvalid("算式不成立: 除法反推不能整除")
-    return known // stated
 
 
 def _parse_chain(text: str) -> tuple[_Expression, ...]:
@@ -386,7 +344,7 @@ def _compact(text: str) -> str:
 
 def _stem_target(stem: str) -> str | None:
     """题面里待求等式的紧凑写法；题面里没有 ``?`` 时返回 None（不构成复述判定）。"""
-    normalized = stem.translate(_FULL_WIDTH)
+    normalized = stem.translate(FULL_WIDTH)
     for part in normalized.split(","):
         if "?" in part:
             return _compact(part)

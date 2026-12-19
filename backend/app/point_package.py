@@ -9,10 +9,10 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 from pydantic import ValidationError
@@ -62,6 +62,10 @@ class PackageAlreadyAccepted(PointPackageError):
     """题包已启用，不能再拒绝或重复生成。"""
 
 
+class PackageRejected(PointPackageError):
+    """题包已被拒绝，需重新生成后才能启用。"""
+
+
 class PackageNotFound(PointPackageError):
     """还没有为这个知识点生成题包。"""
 
@@ -74,13 +78,22 @@ class PackageUnavailable(PointPackageError):
     """provider 不可用或连续生成不出合格题包。"""
 
 
+class PointPackageStatus(StrEnum):
+    """新知识点题包的审核状态；JSON 输出仍是这些字符串值。"""
+
+    MISSING = "missing"
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
 @dataclass(frozen=True)
 class PointPackage:
     """一个知识点的题包状态；``payload`` 为 None 表示尚未生成。"""
 
     knowledge_point_id: str
     knowledge_point_name: str
-    status: str
+    status: PointPackageStatus
     payload: dict[str, Any] | None
     created_at: str | None
     reviewed_at: str | None
@@ -91,7 +104,7 @@ class PackageAcceptResult:
     """接受题包的结果。"""
 
     knowledge_point_id: str
-    status: str
+    status: PointPackageStatus
     message: str
     needs_graph_refresh: bool
     reviewed_at: str
@@ -113,7 +126,7 @@ class PointPackageDrafter:
                 raw = self._provider.complete(request)
             except LLMProviderError as exc:
                 detail = f"provider 不可用：{exc}"
-                break
+                continue
             try:
                 return parse_package(raw, point_id)
             except LLMOutputError as exc:
@@ -166,7 +179,7 @@ def normalize_package(data: dict[str, Any], point_id: str) -> dict[str, Any]:
 
 def list_packages() -> list[PointPackage]:
     """所有已登记新知识点及其题包状态，按登记顺序。"""
-    with closing(_connect()) as connection:
+    with closing(connect()) as connection:
         rows = connection.execute(
             "SELECT k.id, k.name, p.payload, p.status, p.created_at, p.reviewed_at "
             "FROM extra_knowledge_points k "
@@ -187,7 +200,11 @@ def list_packages() -> list[PointPackage]:
             PointPackage(
                 knowledge_point_id=str(row["id"]),
                 knowledge_point_name=str(row["name"]),
-                status=str(row["status"]) if row["status"] is not None else "missing",
+                status=(
+                    PointPackageStatus(str(row["status"]))
+                    if row["status"] is not None
+                    else PointPackageStatus.MISSING
+                ),
                 payload=payload,
                 created_at=None if row["created_at"] is None else str(row["created_at"]),
                 reviewed_at=None if row["reviewed_at"] is None else str(row["reviewed_at"]),
@@ -198,7 +215,7 @@ def list_packages() -> list[PointPackage]:
 
 def generate_package(point_id: str, provider: LLMProvider) -> PointPackage:
     """为新知识点起草题包并落为待审核状态。"""
-    with closing(_connect()) as connection:
+    with closing(connect()) as connection:
         point = connection.execute(
             "SELECT id, name FROM extra_knowledge_points WHERE id = ?", (point_id,)
         ).fetchone()
@@ -209,12 +226,12 @@ def generate_package(point_id: str, provider: LLMProvider) -> PointPackage:
         existing = connection.execute(
             "SELECT status FROM extra_point_packages WHERE knowledge_point_id = ?", (point_id,)
         ).fetchone()
-        if existing is not None and str(existing["status"]) == "accepted":
+        if existing is not None and str(existing["status"]) == PointPackageStatus.ACCEPTED:
             raise PackageAlreadyAccepted("该知识点题包已启用，不能重新生成")
 
     payload = PointPackageDrafter(provider).draft(point_id, str(point["name"]), fragments(point_id))
     now = system_log.now_iso()
-    with closing(_connect()) as connection, connection:
+    with closing(connect()) as connection, connection:
         connection.execute(
             "INSERT INTO extra_point_packages "
             "(knowledge_point_id, payload, status, created_at, reviewed_at) "
@@ -227,7 +244,7 @@ def generate_package(point_id: str, provider: LLMProvider) -> PointPackage:
     return PointPackage(
         knowledge_point_id=point_id,
         knowledge_point_name=str(point["name"]),
-        status="pending",
+        status=PointPackageStatus.PENDING,
         payload=payload,
         created_at=now,
         reviewed_at=None,
@@ -236,7 +253,7 @@ def generate_package(point_id: str, provider: LLMProvider) -> PointPackage:
 
 def accept_package(point_id: str, overrides: dict[str, Any] | None = None) -> PackageAcceptResult:
     """接受题包并校验合并后的图谱；成功后才标记为已启用。"""
-    with closing(_connect()) as connection, connection:
+    with closing(connect()) as connection, connection:
         point = connection.execute(
             "SELECT id, name FROM extra_knowledge_points WHERE id = ?", (point_id,)
         ).fetchone()
@@ -249,15 +266,17 @@ def accept_package(point_id: str, overrides: dict[str, Any] | None = None) -> Pa
         ).fetchone()
         if row is None:
             raise PackageNotFound("还没有为这个知识点生成题包")
-        if str(row["status"]) == "accepted":
+        if str(row["status"]) == PointPackageStatus.ACCEPTED:
             reviewed_at = row["reviewed_at"]
             return PackageAcceptResult(
                 knowledge_point_id=point_id,
-                status="accepted",
+                status=PointPackageStatus.ACCEPTED,
                 message="题包已经启用过，未重复入库",
                 needs_graph_refresh=False,
                 reviewed_at=str(reviewed_at) if reviewed_at is not None else "",
             )
+        if str(row["status"]) == PointPackageStatus.REJECTED:
+            raise PackageRejected("题包已被拒绝，请重新生成后再启用")
         try:
             stored: Any = json.loads(str(row["payload"]))
         except json.JSONDecodeError as exc:
@@ -282,22 +301,22 @@ def accept_package(point_id: str, overrides: dict[str, Any] | None = None) -> Pa
         )
     return PackageAcceptResult(
         knowledge_point_id=point_id,
-        status="accepted",
+        status=PointPackageStatus.ACCEPTED,
         message=f"题包已启用，知识点「{point['name']}」进入学习循环",
         needs_graph_refresh=True,
         reviewed_at=reviewed_at,
     )
 
 
-def reject_package(point_id: str) -> tuple[str, str, str]:
+def reject_package(point_id: str) -> tuple[str, PointPackageStatus, str]:
     """拒绝待审题包；已启用的题包不能改判拒绝。"""
-    with closing(_connect()) as connection, connection:
+    with closing(connect()) as connection, connection:
         row = connection.execute(
             "SELECT status FROM extra_point_packages WHERE knowledge_point_id = ?", (point_id,)
         ).fetchone()
         if row is None:
             raise PackageNotFound("还没有为这个知识点生成题包")
-        if str(row["status"]) == "accepted":
+        if str(row["status"]) == PointPackageStatus.ACCEPTED:
             raise PackageAlreadyAccepted("题包已启用，不能改判拒绝")
         reviewed_at = system_log.now_iso()
         connection.execute(
@@ -305,7 +324,7 @@ def reject_package(point_id: str) -> tuple[str, str, str]:
             "WHERE knowledge_point_id = ?",
             (reviewed_at, point_id),
         )
-    return point_id, "rejected", reviewed_at
+    return point_id, PointPackageStatus.REJECTED, reviewed_at
 
 
 def _parse_example(value: object, point_id: str) -> dict[str, str]:
@@ -406,8 +425,3 @@ def _load_json_object(raw: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise LLMOutputError(f"知识点题包必须是 JSON 对象: {raw!r}")
     return data
-
-
-def _connect() -> sqlite3.Connection:
-    """题包读写用独立连接：审核不占业务请求的长事务。"""
-    return connect()

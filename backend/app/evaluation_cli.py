@@ -42,17 +42,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     algorithm_choice: str | None = args.algorithm
     output_dir = Path(args.output_dir)
 
-    try:
-        question_provider = _build_provider(provider_kind)
-        student_provider = (
-            question_provider
-            if student_provider_kind == provider_kind
-            else _build_provider(student_provider_kind)
-        )
-    except ValueError as exc:
-        print(f"无法构造 provider：{exc}")
-        return 2
-
     config = EvaluationConfig(
         students=students,
         level=level,
@@ -63,15 +52,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if algorithm_choice == "compare":
-        comparison = run_comparison_evaluation(
-            config,
-            question_provider_factory=lambda: _build_provider(provider_kind),
-            student_provider_factory=(
-                None
-                if student_provider_kind == provider_kind
-                else lambda: _build_provider(student_provider_kind)
-            ),
-        )
+        # 对比模式由 run_comparison_evaluation 为每种算法新建 provider；
+        # 这里不提前构造一次再丢弃。
+        try:
+            comparison = run_comparison_evaluation(
+                config,
+                question_provider_factory=lambda: _build_provider(provider_kind),
+                student_provider_factory=(
+                    None
+                    if student_provider_kind == provider_kind
+                    else lambda: _build_provider(student_provider_kind)
+                ),
+            )
+        except ValueError as exc:
+            print(f"无法构造 provider：{exc}")
+            return 2
         json_path = output_dir / COMPARISON_JSON_FILENAME
         markdown_path = output_dir / COMPARISON_MARKDOWN_FILENAME
         _write_json(json_path, comparison.model_dump(mode="json"))
@@ -88,6 +83,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"JSON 报告：{json_path}")
         print(f"Markdown 报告：{markdown_path}")
         return 0
+
+    try:
+        question_provider = _build_provider(provider_kind)
+        student_provider = (
+            question_provider
+            if student_provider_kind == provider_kind
+            else _build_provider(student_provider_kind)
+        )
+    except ValueError as exc:
+        print(f"无法构造 provider：{exc}")
+        return 2
 
     algorithm = MasteryAlgorithm(algorithm_choice) if algorithm_choice else None
     report = run_batch_evaluation(
@@ -135,15 +141,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--provider",
-        choices=["fake", "deepseek"],
+        choices=["fake", "offline", "deepseek"],
         default="fake",
-        help="出题与模拟学生 provider（默认 fake 离线）",
+        help="出题与模拟学生 provider（默认 fake；fake/offline 均为离线 provider）",
     )
     parser.add_argument(
         "--student-provider",
-        choices=["fake", "deepseek"],
+        choices=["fake", "offline", "deepseek"],
         default=None,
-        help="模拟学生 provider；缺省与 --provider 相同",
+        help="模拟学生 provider；缺省与 --provider 相同（fake/offline 均为离线 provider）",
     )
     parser.add_argument(
         "--output-dir",
@@ -161,7 +167,7 @@ def _write_json(path: Path, payload: object) -> None:
 
 
 def _build_provider(kind: str) -> LLMProvider:
-    if kind == "fake":
+    if kind in {"fake", "offline"}:
         return OfflineProvider()
     if kind == "deepseek":
         api_key = os.environ.get("DEEPSEEK_API_KEY")

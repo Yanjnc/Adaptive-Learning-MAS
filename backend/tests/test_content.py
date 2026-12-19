@@ -94,3 +94,20 @@ def test_every_point_example_is_parseable_by_fallback() -> None:
     """每个知识点的例题都能被降级出题路径解析，新增内容不能只靠 LLM 出题。"""
     for point in load_knowledge_graph().knowledge_points:
         validate_example_template(point.example.stem)
+
+
+def test_every_baseline_point_passes_the_same_gate_as_imported_packages() -> None:
+    """基线 28 个知识点与导入题包走同一校验门：例题可降级、三档齐全、每题过门。"""
+    graph = load_knowledge_graph()
+
+    for point in graph.knowledge_points:
+        validate_example_template(point.example.stem)
+        for difficulty in Difficulty:
+            assert difficulty in point.difficulty_bands
+            assert any(question.difficulty is difficulty for question in point.questions)
+        for question in point.questions:
+            validate_question(
+                question.stem,
+                question.answer,
+                point.difficulty_bands[question.difficulty],
+            )

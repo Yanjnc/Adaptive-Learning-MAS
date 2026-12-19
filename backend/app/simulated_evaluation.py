@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,7 +25,7 @@ from app.graph import KnowledgeGraph
 from app.mastery import MasteryProfile, analyse
 from app.models import AnswerRecord, Difficulty
 from app.providers import LLMProvider
-from app.records import records_for_learner
+from app.records import delete_records_for_learners, records_for_learner
 from app.simulated_student import ErrorPattern, SimulatedStudent, SimulatedStudentConfig
 
 SCHEMA_VERSION = 1
@@ -299,22 +299,7 @@ def summarize_student(
 
     total_answers = len(records)
     correct_count = sum(1 for record in records if record.correct)
-    distribution = {difficulty.value: 0 for difficulty in Difficulty}
-    attempts_by_difficulty = {difficulty: 0 for difficulty in Difficulty}
-    correct_by_difficulty = {difficulty: 0 for difficulty in Difficulty}
-    for record in records:
-        distribution[record.difficulty.value] += 1
-        attempts_by_difficulty[record.difficulty] += 1
-        if record.correct:
-            correct_by_difficulty[record.difficulty] += 1
-    accuracy_by_difficulty: dict[str, float | None] = {
-        difficulty.value: (
-            correct_by_difficulty[difficulty] / attempts_by_difficulty[difficulty]
-            if attempts_by_difficulty[difficulty] > 0
-            else None
-        )
-        for difficulty in Difficulty
-    }
+    distribution, accuracy_by_difficulty = _difficulty_statistics(records)
 
     if total_answers == 0:
         difficulty_fit = 0.0
@@ -369,9 +354,12 @@ def run_batch_evaluation(
     with _algorithm_config(algorithm) as app_config, _database_env(database_path):
         loaded_graph = graph if graph is not None else load_knowledge_graph()
         ensure_schema()
+        learner_ids = [f"sim-eval-{config.seed}-{index}" for index in range(config.students)]
+        # 同一 database_path 可能被重复运行：先清掉本批 learner 的旧记录，
+        # 否则上次答题会累积进本次的学习循环，破坏固定种子下的可复现性。
+        delete_records_for_learners(learner_ids)
         students: list[StudentReport] = []
-        for index in range(config.students):
-            learner_id = f"sim-eval-{config.seed}-{index}"
+        for index, learner_id in enumerate(learner_ids):
             student_config = SimulatedStudentConfig(
                 level=config.level,
                 error_pattern=config.error_pattern,
@@ -766,21 +754,9 @@ def _aggregate(students: list[StudentReport]) -> BatchMetrics:
         if student.metrics.rounds_to_completion is not None
     ]
     total_violations = sum(student.metrics.prerequisite_violations for student in students)
-    distribution = {difficulty.value: 0 for difficulty in Difficulty}
-    attempts = {difficulty: 0 for difficulty in Difficulty}
-    correct = {difficulty: 0 for difficulty in Difficulty}
-    for student in students:
-        for record in student.records:
-            distribution[record.difficulty.value] += 1
-            attempts[record.difficulty] += 1
-            if record.correct:
-                correct[record.difficulty] += 1
-    accuracy_by_difficulty: dict[str, float | None] = {
-        difficulty.value: (
-            correct[difficulty] / attempts[difficulty] if attempts[difficulty] > 0 else None
-        )
-        for difficulty in Difficulty
-    }
+    distribution, accuracy_by_difficulty = _difficulty_statistics(
+        record for student in students for record in student.records
+    )
 
     return BatchMetrics(
         total_students=count,
@@ -816,6 +792,27 @@ def _aggregate(students: list[StudentReport]) -> BatchMetrics:
             accuracy_by_difficulty=accuracy_by_difficulty,
         ),
     )
+
+
+def _difficulty_statistics(
+    records: Iterable[AnswerRecord | RoundRecord],
+) -> tuple[dict[str, int], dict[str, float | None]]:
+    """按难度档统计作答数与正确率；两个汇总入口共用同一口径。"""
+    distribution = {difficulty.value: 0 for difficulty in Difficulty}
+    attempts = {difficulty: 0 for difficulty in Difficulty}
+    correct = {difficulty: 0 for difficulty in Difficulty}
+    for record in records:
+        distribution[record.difficulty.value] += 1
+        attempts[record.difficulty] += 1
+        if record.correct:
+            correct[record.difficulty] += 1
+    accuracy_by_difficulty: dict[str, float | None] = {
+        difficulty.value: (
+            correct[difficulty] / attempts[difficulty] if attempts[difficulty] > 0 else None
+        )
+        for difficulty in Difficulty
+    }
+    return distribution, accuracy_by_difficulty
 
 
 def _prerequisites(graph: KnowledgeGraph) -> dict[str, set[str]]:

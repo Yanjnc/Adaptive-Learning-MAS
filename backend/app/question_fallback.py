@@ -1,38 +1,31 @@
 """出题降级：provider 报错或 LLM 坏输出耗尽重试时，基于例题做程序化变形。
 
 纯函数、无 I/O：不调 provider、不落库。产物同样要过校验门——这里自己解析
-例题、自己算答案，**不复用**校验门的私有实现，校验门才是独立的第二道检查。
+例题、自己算答案，与校验门共用纯算术核心（``app.arithmetic``），但题面解析
+与难度档检查仍各自独立，校验门才是第二道检查。
 变形是确定性的：先把合格候选收进池、按数值排序，再按难度档与出题位取一道，
 同样输入永远得到同一道题；同一档内换出题位就能换题。
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Literal
 
+from app.arithmetic import (
+    FULL_WIDTH,
+    TOKEN,
+    InvalidArithmetic,
+    apply_operator,
+    evaluate_precedence,
+    solve_unknown_operand,
+)
 from app.graph import KnowledgePointNode
 from app.models import Difficulty
 from app.question_generation import QuestionDraft, QuestionGenerationError
 from app.question_validation import QuestionInvalid, validate_question, validate_solution
 
-_FULL_WIDTH = str.maketrans(
-    {
-        "＋": "+",
-        "－": "-",
-        "−": "-",
-        "＝": "=",
-        "？": "?",
-        "，": ",",
-        "　": " ",
-        "*": "×",
-        "/": "÷",
-        "／": "÷",
-    }
-)
-_TOKEN = re.compile(r"\d+|[+\-×÷?]")
 _DELTAS = (1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8, 9, -9, 10, -10)
 # 校验门允许 0，但 0 操作数会让练习题退化成「2 + 0」「2 - 2」；生成侧要求
 # 每个操作数至少为 1。这是收紧候选，不是放宽校验门。
@@ -318,45 +311,15 @@ def _evaluate_with_steps(
     operands: tuple[int, ...], operators: tuple[str, ...]
 ) -> tuple[int | None, list[str]]:
     """按四则优先级求值并生成分步等式；返回 (值, 步骤列表)。"""
-    terms: list[int] = []
-    additive_ops: list[str] = []
-    steps: list[str] = []
-    current = operands[0]
-    for operator, operand in zip(operators, operands[1:], strict=True):
-        if operator in {"×", "÷"}:
-            result = _apply(operator, current, operand)
-            if result is None:
-                return None, []
-            steps.append(f"{current} {operator} {operand} = {result}")
-            current = result
-        else:
-            terms.append(current)
-            additive_ops.append(operator)
-            current = operand
-    terms.append(current)
-
-    value = terms[0]
-    for operator, operand in zip(additive_ops, terms[1:], strict=True):
-        result = _apply(operator, value, operand)
-        if result is None:
-            return None, []
-        steps.append(f"{value} {operator} {operand} = {result}")
-        value = result
-    return value, steps
+    value, steps = evaluate_precedence(operands, operators, _apply)
+    return value, [f"{step.left} {step.operator} {step.right} = {step.result}" for step in steps]
 
 
 def _apply(operator: str, left: int, right: int) -> int | None:
-    if operator == "+":
-        value = left + right
-    elif operator == "-":
-        value = left - right
-    elif operator == "×":
-        value = left * right
-    else:
-        if right == 0 or left % right != 0:
-            return None
-        value = left // right
-    return None if value < 0 else value
+    try:
+        return apply_operator(operator, left, right)
+    except InvalidArithmetic:
+        return None
 
 
 def _resolve(reference: _Ref, result: int, x: int, y: int) -> int:
@@ -389,25 +352,11 @@ def _format_unknown(known: int, unknown_on_left: bool, total: int, operator: str
 
 
 def _solve_unknown(operator: str, known: int, unknown_on_left: bool, total: int) -> int | None:
-    """反推未知数；除零、不能整除或结果非正都返回 None。"""
-    if operator == "+":
-        value = total - known
-    elif operator == "-":
-        value = total + known if unknown_on_left else known - total
-    elif operator == "×":
-        if known == 0 or total % known != 0:
-            return None
-        value = total // known
-    else:
-        if known == 0:
-            return None
-        if unknown_on_left:
-            value = total * known
-        else:
-            if total == 0 or known % total != 0:
-                return None
-            value = known // total
-    return value if value >= 0 else None
+    """反推未知数；除零、不能整除或结果为负都返回 None。"""
+    try:
+        return solve_unknown_operand(operator, known, unknown_on_left, total)
+    except InvalidArithmetic:
+        return None
 
 
 def _format_unknown_solution(
@@ -530,19 +479,37 @@ def _split_equation(part: str) -> tuple[str, str]:
 
 def _tokenize(text: str) -> list[str]:
     compact = "".join(text.split())
-    tokens = _TOKEN.findall(compact)
+    tokens = TOKEN.findall(compact)
     if "".join(tokens) != compact:
         raise QuestionGenerationError(f"无法识别的表达式: {text!r}")
     return tokens
 
 
 def _normalise(stem: str) -> str:
-    return stem.translate(_FULL_WIDTH)
+    return stem.translate(FULL_WIDTH)
+
+
+def _template_answer(template: _Template) -> int | None:
+    """算出例题等式的合法整数答案；无整数解、除零、除不尽或负数返回 None。"""
+    if isinstance(template, _Chain):
+        return _evaluate_chain(template.operands, template.operators)
+    if isinstance(template, _Unknown):
+        return _solve_unknown(
+            template.operator, template.known, template.unknown_on_left, template.total
+        )
+    given = _apply(template.operator, template.x, template.y)
+    if given is None:
+        return None
+    left = _resolve(template.target_left, given, template.x, template.y)
+    right = _resolve(template.target_right, given, template.x, template.y)
+    return _apply(template.target_operator, left, right)
 
 
 def validate_example_template(stem: str) -> None:
-    """校验例题题面可被降级路径解析；不合法抛 ``QuestionInvalid``。"""
+    """校验例题题面可被降级路径解析且等式有合法整数解；不合法抛 ``QuestionInvalid``。"""
     try:
-        _parse_example(stem)
+        template = _parse_example(stem)
     except QuestionGenerationError as exc:
         raise QuestionInvalid(str(exc)) from exc
+    if _template_answer(template) is None:
+        raise QuestionInvalid(f"例题等式没有合法整数解: {stem!r}")

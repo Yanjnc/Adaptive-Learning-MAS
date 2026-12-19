@@ -32,7 +32,9 @@ SYSTEM_PROMPT = (
     "定一个题量，并用一两句中文向指导者说明依据。"
     "系统规划的下一个知识点是默认选择；指导者填了学校进度、且与某个可以布置的知识点"
     "对应时，可以优先选它。不要选先修未达标或已有进行中任务的知识点。"
-    "题量建议取 6 到 12 题。"
+)
+
+OUTPUT_FORMAT_PROMPT = (
     '只输出一个 JSON 对象，格式为 {"knowledge_point_id": "知识点ID", '
     '"target_count": 整数题量, "reason": "依据"}，不要输出解释或 Markdown。'
 )
@@ -131,7 +133,16 @@ def build_request(
         )
     note = " ".join(schedule_note.split())[:SCHEDULE_NOTE_MAX_CHARS]
     lines.append(f"学校进度（指导者填写，可能为空）: {note or '（未填写）'}")
-    return LLMRequest(system=SYSTEM_PROMPT, user="\n".join(lines), agent="task_advice")
+    low, high = _target_count_range(config)
+    system = f"{SYSTEM_PROMPT}题量建议取 {low} 到 {high} 题。{OUTPUT_FORMAT_PROMPT}"
+    return LLMRequest(system=system, user="\n".join(lines), agent="task_advice")
+
+
+def _target_count_range(config: AppConfig) -> tuple[int, int]:
+    """题量建议范围随集中配置的窗口基数派生：默认 N=3 时为 6 到 12 题。"""
+    low = 2 * config.mastery_window_size
+    high = min(4 * config.mastery_window_size, MAX_TASK_TARGET_COUNT)
+    return low, max(low, high)
 
 
 def _algorithm_params_line(config: AppConfig) -> str:
@@ -215,6 +226,7 @@ def _fallback_draft(point: KnowledgePointNode, *, reviewing: bool, config: AppCo
 
     有「下一个点」就按路径规划给；都在复习就给最久没练的。题量取集中配置
     窗口基数的两倍（默认 6 题）：够练出稳定估计，还留出答错的余量。
+    提示里的题量建议范围也从同一配置派生，不在提示词里写死数字。
     """
     count = 2 * config.mastery_window_size
     if reviewing:

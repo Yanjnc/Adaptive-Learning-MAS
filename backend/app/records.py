@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
 from datetime import UTC, datetime
 
@@ -56,6 +57,19 @@ def records_for_learner(learner_id: str) -> list[AnswerRecord]:
         ).fetchall()
 
     return [_row_to_record(row) for row in rows]
+
+
+def delete_records_for_learners(learner_ids: Sequence[str]) -> None:
+    """删除指定学习者的答题记录；离线评估重复使用同一 SQLite 时先清旧数据。"""
+    if not learner_ids:
+        return
+    ensure_schema()
+    placeholders = ", ".join("?" for _ in learner_ids)
+    with closing(connect()) as connection, connection:
+        connection.execute(
+            f"DELETE FROM answer_records WHERE learner_id IN ({placeholders})",
+            tuple(learner_ids),
+        )
 
 
 def _row_to_record(row: sqlite3.Row) -> AnswerRecord:

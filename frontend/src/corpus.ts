@@ -10,14 +10,19 @@ import { apiRequest } from './http'
 /** 草案类型：知识点 / 先修边 / 教材片段 / 映射。 */
 export type CorpusDraftKind = 'knowledge_point' | 'edge' | 'fragment' | 'mapping'
 
+/** 草案审核状态。 */
+export type CorpusDraftStatus = 'pending' | 'accepted' | 'rejected'
+
+/** 新知识点题包状态：未生成 / 待审核 / 已启用 / 已拒绝。 */
+export type PointPackageStatus = 'missing' | 'pending' | 'accepted' | 'rejected'
+
 /** 一条草案；`payload` 的形状随 kind 变化，字段名照 design §4.B 的契约。 */
 export interface CorpusDraft {
   id: number
   upload_id: number
   kind: CorpusDraftKind
   payload: Record<string, unknown>
-  /** pending / accepted / rejected。 */
-  status: string
+  status: CorpusDraftStatus
   created_at: string
   reviewed_at: string | null
 }
@@ -52,7 +57,7 @@ export interface CorpusDrafts {
 export interface CorpusAcceptResult {
   draft_id: number
   kind: CorpusDraftKind
-  status: string
+  status: CorpusDraftStatus
   message: string
   already_in_graph: boolean
   needs_graph_refresh: boolean
@@ -95,8 +100,7 @@ export interface PointPackagePayload {
 export interface CorpusPointPackage {
   knowledge_point_id: string
   knowledge_point_name: string
-  /** missing / pending / accepted / rejected。 */
-  status: string
+  status: PointPackageStatus
   payload: PointPackagePayload | null
   created_at: string | null
   reviewed_at: string | null
@@ -109,7 +113,7 @@ export interface PointPackages {
 
 export interface PointPackageAcceptResult {
   knowledge_point_id: string
-  status: string
+  status: PointPackageStatus
   message: string
   needs_graph_refresh: boolean
   reviewed_at: string
@@ -145,7 +149,7 @@ export async function acceptCorpusDraft(
 
 export async function rejectCorpusDraft(
   draftId: number,
-): Promise<{ draft_id: number; status: string; reviewed_at: string }> {
+): Promise<{ draft_id: number; status: CorpusDraftStatus; reviewed_at: string }> {
   return apiRequest(`/guide/corpus/drafts/${draftId}/reject`, { method: 'POST' })
 }
 
@@ -175,7 +179,7 @@ export async function acceptPointPackage(pointId: string): Promise<PointPackageA
 
 export async function rejectPointPackage(
   pointId: string,
-): Promise<{ knowledge_point_id: string; status: string; reviewed_at: string }> {
+): Promise<{ knowledge_point_id: string; status: PointPackageStatus; reviewed_at: string }> {
   return apiRequest(
     `/guide/corpus/knowledge-points/${encodeURIComponent(pointId)}/package/reject`,
     { method: 'POST' },
