@@ -36,6 +36,24 @@ ADAPTIVE_PATH = [
     "add-subtract-relation",
     "solve-unknown-addend",
     "mixed-within-20",
+    "round-ten-add-subtract",
+    "two-digit-plus-one-no-carry",
+    "two-digit-minus-one-no-borrow",
+    "two-digit-plus-one-carry",
+    "two-digit-add-two-digit-no-carry",
+    "two-digit-minus-one-borrow",
+    "two-digit-sub-two-digit-no-borrow",
+    "two-digit-add-two-digit-carry",
+    "two-digit-sub-two-digit-borrow",
+    "add-subtract-within-100",
+    "solve-unknown-within-100",
+    "multiplication-basic",
+    "multiplication-7-9",
+    "solve-unknown-factor",
+    "division-basic",
+    "solve-unknown-dividend",
+    "solve-unknown-divisor",
+    "mixed-multiply-divide",
 ]
 
 
@@ -51,13 +69,13 @@ def test_new_learner_starts_at_the_entry_point(learner: Learner) -> None:
 
     assert progress["knowledge_point"] == {"id": "add-within-10", "name": "10以内加法"}
     assert progress["mastered_points"] == 0
-    assert progress["total_points"] == 10
+    assert progress["total_points"] == len(ADAPTIVE_PATH)
     assert progress["completed"] is False
     assert all(entry["mastery"] is None for entry in progress["mastery"])
 
 
 def test_learner_stays_until_mastery_reaches_threshold(learner: Learner) -> None:
-    """未达标重练：窗口没练满时按中性先验估计，答对两题也不前进；第三题练满且全对才前进。"""
+    """未达标重练：默认 ELO 下答对两题掌握度仍低于达标阈值；第三题跨过阈值才前进。"""
     learner.answer_correctly(LEARNER_HEADERS)
     learner.answer_correctly(LEARNER_HEADERS)
 
@@ -70,18 +88,20 @@ def test_learner_stays_until_mastery_reaches_threshold(learner: Learner) -> None
     assert progress["knowledge_point"]["id"] == "subtract-within-10"
     assert progress["mastered_points"] == 1
     assert progress["completed"] is False
-    assert learner.mastery(LEARNER_HEADERS)["add-within-10"] == 1.0
+    mastered = learner.mastery(LEARNER_HEADERS)["add-within-10"]
+    assert mastered is not None and mastered >= 0.8
 
 
 def test_wrong_answers_keep_the_learner_replaying(learner: Learner) -> None:
-    """答错不前进：正确率不达标就一直重练本知识点，不再按题数固定推进。"""
+    """答错不前进：掌握度低于达标阈值就一直重练本知识点，不再按题数固定推进。"""
     for _ in range(5):
         learner.answer_wrongly(LEARNER_HEADERS)
 
     progress = learner.progress(LEARNER_HEADERS)
     assert progress["knowledge_point"]["id"] == "add-within-10"
     assert progress["mastered_points"] == 0
-    assert learner.mastery(LEARNER_HEADERS)["add-within-10"] == 0.0
+    mastered = learner.mastery(LEARNER_HEADERS)["add-within-10"]
+    assert mastered is not None and mastered < 0.8
 
 
 def test_learner_follows_prerequisites_to_completion(learner: Learner) -> None:
@@ -93,7 +113,7 @@ def test_learner_follows_prerequisites_to_completion(learner: Learner) -> None:
 
     progress = learner.progress(LEARNER_HEADERS)
     assert progress["completed"] is True
-    assert progress["mastered_points"] == progress["total_points"] == 10
+    assert progress["mastered_points"] == progress["total_points"] == len(ADAPTIVE_PATH)
 
 
 def test_completed_learner_keeps_practising_the_last_point(learner: Learner) -> None:
@@ -102,10 +122,10 @@ def test_completed_learner_keeps_practising_the_last_point(learner: Learner) -> 
         for _ in range(3):
             learner.answer_correctly(LEARNER_HEADERS)
 
-    learner.answer_correctly(LEARNER_HEADERS)  # 仍在 mixed-within-20 上作答
+    learner.answer_correctly(LEARNER_HEADERS)  # 仍在最后一个知识点上作答
 
     question = learner.question(LEARNER_HEADERS)
-    assert question["knowledge_point"]["id"] == "mixed-within-20"
+    assert question["knowledge_point"]["id"] == ADAPTIVE_PATH[-1]
     assert learner.progress(LEARNER_HEADERS)["completed"] is True
 
 
@@ -140,7 +160,7 @@ def test_progress_is_isolated_per_learner(learner: Learner) -> None:
 
 
 def test_mastered_count_agrees_with_the_displayed_mastery(learner: Learner) -> None:
-    """「已掌握几个」与进度条同源：答对两题时掌握度还是中性先验，两边都不算已掌握。"""
+    """「已掌握几个」与进度条同源：答对两题时 ELO 掌握度仍低于达标线，两边都不算已掌握。"""
     learner.answer_correctly(LEARNER_HEADERS)
     learner.answer_correctly(LEARNER_HEADERS)
 
@@ -151,7 +171,8 @@ def test_mastered_count_agrees_with_the_displayed_mastery(learner: Learner) -> N
         if entry["mastery"] is not None and entry["mastery"] >= 0.8
     ]
 
-    assert learner.mastery(LEARNER_HEADERS)["add-within-10"] == 0.5  # 中性先验
+    mastered = learner.mastery(LEARNER_HEADERS)["add-within-10"]
+    assert mastered is not None and mastered < 0.8
     assert progress["mastered_points"] == len(at_threshold) == 0
 
 

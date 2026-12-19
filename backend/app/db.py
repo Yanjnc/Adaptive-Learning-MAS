@@ -252,9 +252,11 @@ def ensure_schema() -> None:
 def _create_corpus_tables(connection: sqlite3.Connection) -> None:
     """#8 B 的六张表：上传、草案、片段、映射、新知识点、额外先修边。
 
-    两张「扩展」表都只登记、不进学习循环：``extra_knowledge_points`` 的新知识点
-    没有例题与三档练习题，图谱校验不认；``extra_graph_edges`` 只添加基线图谱
-    两端都存在的边（见 content.py），图谱扩展只加边，不加没有练习题的点。
+    ``extra_knowledge_points`` 只登记新知识点，没有例题与三档练习题时图谱校验
+    不认；``extra_graph_edges`` 可连接基线图谱的点或已接受题包里的新点，端点
+    不存在或自环的边由 content.py 合并时跳过。``extra_point_packages`` 存新
+    知识点的待审/已接受题包；只有已接受的题包才会由 content.py 合并进图谱，
+    进入学习循环。
     """
     connection.execute(
         """
@@ -328,6 +330,17 @@ def _create_corpus_tables(connection: sqlite3.Connection) -> None:
             target TEXT NOT NULL,
             created_at TEXT NOT NULL,
             PRIMARY KEY (source, target)
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS extra_point_packages (
+            knowledge_point_id TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            reviewed_at TEXT
         )
         """
     )

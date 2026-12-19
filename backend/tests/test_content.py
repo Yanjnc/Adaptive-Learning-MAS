@@ -5,19 +5,20 @@ from fastapi.testclient import TestClient
 
 from app.content import load_knowledge_graph
 from app.models import Difficulty
+from app.question_fallback import validate_example_template
 from app.question_validation import QuestionInvalid, validate_question
 
 LEARNER_HEADERS = {"X-Learner-Id": "learner-a"}
 
 
 def test_knowledge_graph_is_loadable_over_http(client: TestClient) -> None:
-    """人工整理的“20以内加减法”图谱可加载：8–12 个知识点、先修边、配套例题。"""
+    """人工整理的图谱可加载：20–30 个知识点、先修边、配套例题。"""
     response = client.get("/api/knowledge-graph")
 
     assert response.status_code == 200
     graph = response.json()
     points = graph["knowledge_points"]
-    assert 8 <= len(points) <= 12
+    assert 20 <= len(points) <= 30
     assert all(point["example"]["explanation"] for point in points)
     assert all(point["example"]["stem"] for point in points)
 
@@ -77,3 +78,36 @@ def test_high_tier_accepts_three_terms_where_lower_tiers_reject() -> None:
             validate_question(stem, answer, point.difficulty_bands[difficulty])
 
     validate_question(stem, answer, point.difficulty_bands[Difficulty.HIGH])
+
+
+def test_expanded_graph_covers_100_within_add_subtract_and_times_tables() -> None:
+    """默认图谱覆盖 100 以内加减法与表内乘除法两个范围。"""
+    graph = load_knowledge_graph()
+    names = [point.name for point in graph.knowledge_points]
+
+    assert any("100以内" in name and "加减" in name for name in names)
+    assert any("乘法" in name for name in names)
+    assert any("除法" in name for name in names)
+
+
+def test_every_point_example_is_parseable_by_fallback() -> None:
+    """每个知识点的例题都能被降级出题路径解析，新增内容不能只靠 LLM 出题。"""
+    for point in load_knowledge_graph().knowledge_points:
+        validate_example_template(point.example.stem)
+
+
+def test_every_baseline_point_passes_the_same_gate_as_imported_packages() -> None:
+    """基线 28 个知识点与导入题包走同一校验门：例题可降级、三档齐全、每题过门。"""
+    graph = load_knowledge_graph()
+
+    for point in graph.knowledge_points:
+        validate_example_template(point.example.stem)
+        for difficulty in Difficulty:
+            assert difficulty in point.difficulty_bands
+            assert any(question.difficulty is difficulty for question in point.questions)
+        for question in point.questions:
+            validate_question(
+                question.stem,
+                question.answer,
+                point.difficulty_bands[question.difficulty],
+            )

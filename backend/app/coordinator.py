@@ -9,12 +9,13 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from app import system_log
 from app.agent_traces import TraceContext, record_outcome
-from app.config import AppConfig, load_config
+from app.config import AppConfig, MasteryAlgorithm, load_config
 from app.content import load_knowledge_graph
 from app.difficulty import practice_slot
 from app.generated import (
@@ -86,15 +87,20 @@ class SolutionLocked(Exception):
 class PointMastery:
     """单个知识点的掌握度与它的口径：None 表示还没练过、没有估计。
 
-    ``sample_sufficient`` 说明这份估计是不是真估计（已练满窗口）；不足时
-    ``mastery`` 只是中性先验。``recent_attempts`` 是窗口里那几题，逐条对错
-    给掌握度面板展示（#13）——前端不再自己写死「阈值 0.8 / 窗口 3」。
+    ``sample_sufficient`` 说明这份估计是不是有证据的估计；不足时 ``mastery``
+    只是中性先验。    ``recent_attempts`` 是参与展示的作答，逐条对错给掌握度面板
+    展示（#13）——前端不再自己写死「阈值 0.8 / 窗口 3」。``rating`` 与
+    ``retention`` 只在 ELO + 遗忘曲线算法下有值；``review_due`` 表示按遗忘
+    曲线已到期待复习。
     """
 
     knowledge_point: KnowledgePoint
     mastery: float | None
     sample_sufficient: bool
     recent_attempts: list[RecentAttempt]
+    rating: float | None
+    retention: float | None
+    review_due: bool
 
 
 @dataclass(frozen=True)
@@ -111,6 +117,7 @@ class LearningProgress:
     completed: bool
     mastery: list[PointMastery]
     task: TaskProgress | None
+    mastery_algorithm: MasteryAlgorithm
 
 
 @dataclass(frozen=True)
@@ -125,10 +132,21 @@ class _Location:
 class Coordinator:
     """协调者（agent）：调度学情分析与路径规划，维护学习循环。"""
 
-    def __init__(self, graph: KnowledgeGraph, provider: LLMProvider) -> None:
+    def __init__(
+        self,
+        graph: KnowledgeGraph,
+        provider: LLMProvider,
+        *,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
         self._graph = graph
         self._provider = provider
         self._points = {point.id: point for point in graph.knowledge_points}
+        self._clock = clock
+
+    def _now(self) -> datetime:
+        """当前时刻；离线评估可注入确定性时钟，生产默认读系统 UTC 时间。"""
+        return self._clock() if self._clock is not None else datetime.now(UTC)
 
     @property
     def provider(self) -> LLMProvider:
@@ -321,7 +339,7 @@ class Coordinator:
         if question.id != question_id:
             raise QuestionMoved(f"提交的题 {question_id} 已不是当前题 {question.id}")
         correct = question.is_correct(answer)
-        save_answer(learner_id, question, answer, correct)
+        save_answer(learner_id, question, answer, correct, answered_at=self._now())
         solution = question.solution if correct and question.solution else None
         return SubmissionResult(correct=correct, solution=solution)
 
@@ -573,6 +591,11 @@ class Coordinator:
             for estimate in located.profile.mastery.values()
             if estimate >= config.mastery_threshold
         )
+        window_size = (
+            config.mastery_window_size
+            if located.profile.algorithm is MasteryAlgorithm.SLIDING_WINDOW
+            else None
+        )
         return LearningProgress(
             knowledge_point=KnowledgePoint(id=located.point.id, name=located.point.name),
             mastered_points=mastered,
@@ -583,20 +606,27 @@ class Coordinator:
                     knowledge_point=KnowledgePoint(id=known.id, name=known.name),
                     mastery=located.profile.displayed_mastery(known.id),
                     sample_sufficient=located.profile.enough_evidence[known.id],
-                    recent_attempts=located.profile.recent_attempts(
-                        known.id, config.mastery_window_size
-                    ),
+                    recent_attempts=located.profile.recent_attempts(known.id, window_size),
+                    rating=located.profile.ratings[known.id],
+                    retention=located.profile.retention[known.id],
+                    review_due=known.id in located.profile.review_due,
                 )
                 for known in self._graph.knowledge_points
             ],
             task=active_task(learner_id),
+            mastery_algorithm=located.profile.algorithm,
         )
 
     def _locate(self, learner_id: str) -> _Location:
         """诊断→规划，定位学习者：要练的知识点、学情结论、全图谱是否已掌握。"""
         records = records_for_learner(learner_id)
         config = load_config()
-        profile = analyse(records, (point.id for point in self._graph.knowledge_points), config)
+        profile = analyse(
+            records,
+            (point.id for point in self._graph.knowledge_points),
+            config,
+            now=self._now(),
+        )
 
         # 任务优先于系统规划（spec 实现决策 8）：有未完成的任务就先练它的知识点，
         # 题量做完才轮到路径规划选点。任务指向图谱里已不存在的点时当作没有任务。
@@ -605,7 +635,13 @@ class Coordinator:
         if tasked is not None:
             return _Location(point=tasked, profile=profile, completed=False)
 
-        planned = select_knowledge_point(self._graph, profile.mastery, config.mastery_threshold)
+        planned = select_knowledge_point(
+            self._graph,
+            profile.mastery,
+            config.mastery_threshold,
+            review_due=profile.review_due,
+            retention=profile.retention,
+        )
         if planned is not None:
             return _Location(point=planned, profile=profile, completed=False)
 

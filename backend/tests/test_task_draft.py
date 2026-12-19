@@ -14,9 +14,13 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import load_config
+from app.content import load_knowledge_graph
 from app.main import create_app
+from app.mastery import analyse
 from app.providers import LLMProviderError
 from app.providers.fake import ScriptedProvider
+from app.task_advice import build_request
 
 ANON = {"X-Learner-Id": "anon-learner"}
 CREDS = {"username": "小明", "password": "mypassword123"}
@@ -45,6 +49,24 @@ LEARNING_PATH = [
     "add-subtract-relation",
     "solve-unknown-addend",
     "mixed-within-20",
+    "round-ten-add-subtract",
+    "two-digit-plus-one-no-carry",
+    "two-digit-minus-one-no-borrow",
+    "two-digit-plus-one-carry",
+    "two-digit-add-two-digit-no-carry",
+    "two-digit-minus-one-borrow",
+    "two-digit-sub-two-digit-no-borrow",
+    "two-digit-add-two-digit-carry",
+    "two-digit-sub-two-digit-borrow",
+    "add-subtract-within-100",
+    "solve-unknown-within-100",
+    "multiplication-basic",
+    "multiplication-7-9",
+    "solve-unknown-factor",
+    "division-basic",
+    "solve-unknown-dividend",
+    "solve-unknown-divisor",
+    "mixed-multiply-divide",
 ]
 
 
@@ -85,16 +107,20 @@ def answer(client: TestClient, value: str, times: int = 1) -> None:
 
 
 def master_the_whole_graph(client: TestClient) -> None:
-    """把十个知识点依次练到掌握，再在最末的知识点上多答一道。"""
+    """把全部知识点依次练到掌握，再在最末的知识点上多答一道。"""
     for _ in LEARNING_PATH:
         answer(client, "3", times=3)
     answer(client, "3")
 
 
+# 三项运算的知识点：上面的两项题面过不了它们的难度带，单独给一道三项、答案仍为 3 的题。
+THREE_TERM_POINTS = {"mixed-within-20", "add-subtract-within-100", "mixed-multiply-divide"}
+
+
 def question_script() -> list[str]:
     """走完整条学习路径所需的出题响应，一道题一份：每个知识点三题，末尾多一道。"""
     per_point = [
-        MIXED_QUESTION if point == "mixed-within-20" else QUESTION for point in LEARNING_PATH
+        MIXED_QUESTION if point in THREE_TERM_POINTS else QUESTION for point in LEARNING_PATH
     ]
     return [item for item in per_point for _ in range(3)] + [MIXED_QUESTION]
 
@@ -134,11 +160,15 @@ def test_draft_comes_from_the_llm_grounded_in_mastery_and_the_schedule_note(
     prompt = provider.calls[-1].user
     assert "角色: 任务建议" in prompt
     assert "系统规划的下一个知识点: subtract-within-10" in prompt
-    assert "add-within-10 | 10以内加法 | 掌握度 1.00（已练 3 题，对 3 题） | 已掌握" in prompt
+    assert "掌握度算法: elo" in prompt
+    assert "ELO 参数: K=64" in prompt
+    assert "滑动窗口题数" not in prompt
+    assert "add-within-10 | 10以内加法 | 掌握度 0.91（已练 3 题，对 3 题） | 已掌握" in prompt
     assert "subtract-within-10 | 10以内减法 | 尚未练过 | 可以布置" in prompt
     # 先修没达标的知识点不在可布置范围里：AI 挑了也会被校验门退回。
     assert "add-within-20-carry | 20以内进位加法 | 尚未练过 | 先修未达标" in prompt
     assert "学校进度（指导者填写，可能为空）: 这周学校在学凑十法" in prompt
+    assert "题量建议取 6 到 12 题。" in provider.calls[-1].system
 
     # 只是草案：没有确认就不该落下任何任务。
     assert client.get("/guide/tasks").json() == []
@@ -247,3 +277,16 @@ def test_draft_is_limited_to_bound_learners(use_script: Any) -> None:
     assert client.post("/guide/register", json=GUIDE_CREDS).status_code == 200
     assert draft(client).status_code == 404
     assert provider.calls == []
+
+
+def test_draft_prompt_count_range_follows_configured_window_size() -> None:
+    """题量建议范围随集中配置的窗口基数派生，不写死在提示词里。"""
+    graph = load_knowledge_graph()
+    config = load_config().model_copy(update={"mastery_window_size": 5})
+    point_ids = [point.id for point in graph.knowledge_points]
+    profile = analyse([], point_ids, config)
+
+    request = build_request(graph, profile, ["add-within-10"], set(), "", config)
+
+    assert "题量建议取 10 到 20 题。" in request.system
+    assert "题量建议取 6 到 12 题。" not in request.system

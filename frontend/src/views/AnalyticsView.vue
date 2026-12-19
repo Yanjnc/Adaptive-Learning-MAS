@@ -14,6 +14,7 @@ import {
   fetchAnswers,
   fetchKnowledgeGraph,
   fetchProgress,
+  masteryModelDescription,
   masteryPercent,
   type AnswerRecord,
   type KnowledgeGraph,
@@ -96,8 +97,29 @@ async function loadGraph(): Promise<void> {
   }
 }
 
-/** 达标线权威值在后端 config，随每条掌握度下发（#13）：全图共用一份，取第一条。 */
-const threshold = computed(() => progress.value?.mastery[0]?.threshold ?? null)
+/** 达标线权威值在后端 config，随算法口径下发（#13）：全图共用一份。 */
+const threshold = computed(
+  () => progress.value?.mastery_model.threshold ?? progress.value?.mastery[0]?.threshold ?? null,
+)
+
+/** 当前掌握度算法说明：口径来自后端 mastery_model，不写死滑动窗口。 */
+const modelLine = computed(() => {
+  const model = progress.value?.mastery_model
+  if (model === undefined) return ''
+  return masteryModelDescription(model)
+})
+
+/** 按知识点的历史正确率与当前掌握度口径的差别说明。 */
+const comparisonNote = computed(() => {
+  const model = progress.value?.mastery_model
+  if (model?.algorithm === 'sliding_window') {
+    return `每个知识点的历史正确率（全部作答）。掌握度视图看的是最近 ${model.window_size ?? '?'} 题，口径更严。`
+  }
+  if (model?.algorithm === 'elo') {
+    return '每个知识点的历史正确率（全部作答）。掌握度视图是 ELO 能力估计并随时间衰减，口径不同。'
+  }
+  return '每个知识点的历史正确率（全部作答）。'
+})
 
 const headerLine = computed(() => {
   if (progress.value === null) return ''
@@ -201,7 +223,9 @@ function nodeTitle(name: string, id: string): string {
   const entry = progress.value?.mastery.find((item) => item.knowledge_point.id === id)
   const state = STATE_LABELS[stateOf(id)]
   if (entry === undefined || entry.mastery === null) return `${name} · ${state}`
-  return `${name} · ${state} · 掌握度 ${masteryPercent(entry.mastery)}%`
+  const detail = `${name} · ${state} · 掌握度 ${masteryPercent(entry.mastery)}%`
+  if (entry.retention === null) return detail
+  return `${detail} · 保持率 ${masteryPercent(entry.retention)}%`
 }
 
 const graphLabel = computed(() => {
@@ -243,6 +267,7 @@ const graphLabel = computed(() => {
         </p>
 
         <p class="tiny">{{ headerLine }}</p>
+        <p v-if="modelLine" class="tiny">{{ modelLine }}</p>
 
         <div
           v-for="entry in progress.mastery"
@@ -257,6 +282,7 @@ const graphLabel = computed(() => {
           </div>
           <div v-else class="bar empty"></div>
           <span class="bv">{{ entry.mastery !== null ? masteryPercent(entry.mastery) + '%' : '—' }}</span>
+          <span v-if="entry.review_due" class="tag warn">到期复习</span>
         </div>
       </template>
     </div>
@@ -333,9 +359,7 @@ const graphLabel = computed(() => {
         </template>
 
         <template v-else>
-          <p class="tiny">
-            每个知识点的历史正确率（全部作答）。掌握度视图看的是最近几题，口径更严。
-          </p>
+          <p class="tiny">{{ comparisonNote }}</p>
           <div v-for="stat in byPoint" :key="stat.id" class="barrow">
             <span class="bl">{{ stat.name }}</span>
             <div class="bar">

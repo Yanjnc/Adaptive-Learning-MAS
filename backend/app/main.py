@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -47,8 +48,12 @@ class _MissingKeyProvider(LLMProvider):
         return "missing_key"
 
 
-def create_app(provider: LLMProvider | None = None) -> FastAPI:
-    """装配应用；测试可注入假 provider，不注入时用生产 provider。"""
+def create_app(
+    provider: LLMProvider | None = None,
+    *,
+    clock: Callable[[], datetime] | None = None,
+) -> FastAPI:
+    """装配应用；测试可注入假 provider 与确定性时钟，不注入时用生产实现。"""
     ensure_schema()
     prune_sessions()
     load_config()  # 启动即校验集中配置，坏配置让应用起不来，不带病运行。
@@ -58,7 +63,7 @@ def create_app(provider: LLMProvider | None = None) -> FastAPI:
     # 记账点在装配层统一套上（#8 C）：生产 provider 与测试注入的假 provider
     # 都过同一层，Token 统计口径与实现无关。轨迹埋点（#13）看到的名字照旧透传。
     llm = MeteredProvider(provider if provider is not None else _default_provider())
-    coordinator = Coordinator(graph, llm)
+    coordinator = Coordinator(graph, llm, clock=clock)
     application.include_router(build_router(coordinator))
     application.include_router(build_learner_account_router())
     application.include_router(build_guide_router(coordinator))

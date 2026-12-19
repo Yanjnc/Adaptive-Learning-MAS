@@ -2,7 +2,9 @@
 
 面向小学数学自学的多智能体学习系统：**学习者**打开即用（免注册），系统沿**知识图谱**诊断水平、规划下一步该练的**知识点**，由**出题**智能体按当前**难度档**生成**变式题**；作答后立即判分，**掌握度**随之更新，难度与路径自适应调整；答错或主动提问时，**Tutor** 以引导优先的方式陪学习者自己想出答案。
 
-本仓库为本科毕业设计的演示范围：10 个「20 以内加减法」**知识点**、五个智能体、完整学习循环（诊断→规划→练习→答疑）现场可演示。领域用语以 [`GLOSSARY.md`](GLOSSARY.md) 为准，编排架构见 [`docs/adr/0001-handwritten-agent-orchestration.md`](docs/adr/0001-handwritten-agent-orchestration.md)。
+本仓库为本科毕业设计（完整范围收尾）：默认**知识图谱**含 28 个**知识点**（20 以内加减法、100 以内加减法与表内乘除法），五个智能体驱动完整学习循环（诊断→规划→练习→答疑）。在演示范围之上已补齐可选账号与**邀请码**、流式答疑、**指导者端**（任务、留言、变式题审核、教材语料与题包审核、答题记录明细、Token 统计、系统日志）、课本导入闭环、**掌握度** v2（ELO + 遗忘曲线）、遗忘曲线到期复习安排、**模拟学生**离线评估与掌握度算法对比。领域用语以 [`GLOSSARY.md`](GLOSSARY.md) 为准，编排架构见 [`docs/adr/0001-handwritten-agent-orchestration.md`](docs/adr/0001-handwritten-agent-orchestration.md)。
+
+本地演示动线、评估数据归档与复现命令见 [`docs/phase-2-local-demo.md`](docs/phase-2-local-demo.md) 与 [`docs/evaluation/phase-2/README.md`](docs/evaluation/phase-2/README.md)。
 
 ## 架构
 
@@ -41,8 +43,8 @@ flowchart LR
 | 智能体 | 职责 | 实现 |
 | --- | --- | --- |
 | **协调者** | 驱动学习循环的阶段流转，不保存会话状态；每次请求都从答题记录重新诊断 | `backend/app/coordinator.py` |
-| **学情分析** | 依据答题记录算各**知识点**的**掌握度**（最近 3 题滑动窗口正确率） | `backend/app/mastery.py`、`sliding_window.py` |
-| **路径规划** | 在**知识图谱**上选点：先修已满足且**掌握度**未达标者优先，达标则沿先修边前进 | `backend/app/graph.py`（`select_knowledge_point`） |
+| **学情分析** | 依据答题记录估计各**知识点**的**掌握度**：默认 ELO 能力评分 × 遗忘曲线保持率，可切换最近 N 题滑动窗口基线；标出到期复习点 | `backend/app/mastery.py`、`elo.py`、`sliding_window.py` |
+| **路径规划** | 在**知识图谱**上选点：先修已满足的到期复习点优先，其次未达标知识点沿先修顺序推进；全部达标则完成 | `backend/app/graph.py`（`select_knowledge_point`） |
 | **出题** | 按**知识点** + **难度档**生成**变式题**，输出必须过程序化校验门；失败重试，重试耗尽降级为例题变形 | `backend/app/question_generation.py`、`question_validation.py`、`question_fallback.py` |
 | **Tutor** | 引导优先的答疑：只问小问题、不直接给答案；回复泄题则换成兜底提示 | `backend/app/tutor.py`、`tutor_guidance.py` |
 
@@ -59,12 +61,12 @@ flowchart LR
     T --> Q
 ```
 
-- **诊断**：从答题记录重算各**知识点**的**掌握度**；新**学习者**以入口**知识点**、中性先验 0.5 起步（演示范围不做诊断题组）。
-- **规划**：先修依赖已满足、**掌握度**未达阈值（默认 0.8）的**知识点**优先；全部达标则标记完成，留在最后练过的点上温故。
+- **诊断**：从答题记录重算各**知识点**的**掌握度**；默认 ELO + 遗忘曲线（久未练习保持率衰减），可配置滑动窗口作为对比基线；新**学习者**以入口**知识点**、中性先验 0.5 起步（演示范围不做诊断题组）。
+- **规划**：先修依赖已满足、**掌握度**未达阈值（默认 0.8）的**知识点**优先；到期复习点（曾经达标但遗忘后跌破阈值）排在新知识点之前，多个到期点按保持率低者优先；全部达标则标记完成，留在最后练过的点上温故。
 - **练习**：**出题**按**知识点**与当前**难度档**生成**变式题** → 学习者作答 → 程序判分 → **掌握度**更新 → 难度档升降（连对 2 题升档、答错 1 题降档）。
 - **答疑**：答错自动触发或学习者主动提问；**Tutor** 一次只问一个小问题，不公布答案。答错即降档换题，但引导钉在**刚作答的那道题**上（提交与答疑都带 `question_id`），右栏会标明「正在讲上一题」。
 
-阈值都在 [`backend/app/data/config.json`](backend/app/data/config.json)，改配置不用改代码。
+阈值、掌握度算法、ELO 参数与遗忘半衰期都在 [`backend/app/data/config.json`](backend/app/data/config.json)，改配置不用改代码。
 
 ## provider 解耦与降级
 
@@ -91,11 +93,11 @@ flowchart LR
 
 脚本会按需创建 `backend/.venv` 并装 `.[dev]`、`npm ci` 装前端依赖，然后同时起后端 `:8000` 与前端 `:5173`（Vite 把 `/api` 代理到 8000，前端只访问一个源）。Ctrl-C 一起停。
 
-手动起也可以：
+手动起也可以（Linux / macOS；Windows PowerShell 把 `.venv/bin/python` 换成 `.venv\Scripts\python.exe`）：
 
 ```bash
-cd backend && python -m venv .venv && ./.venv/bin/python -m pip install -e '.[dev]'
-./.venv/bin/python -m uvicorn app.main:app --reload --port 8000
+cd backend && python3 -m venv .venv && ./.venv/bin/python -m pip install -e '.[dev]'
+./.venv/bin/python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 cd frontend && npm ci && npm run dev
 ```
 
@@ -103,8 +105,9 @@ cd frontend && npm ci && npm run dev
 
 | 变量 | 作用 | 缺省 |
 | --- | --- | --- |
-| `DEEPSEEK_API_KEY` | 生产 provider 的 key。**不配也能完整演示**，只是题目来自例题变形、答疑走兜底提示 | 未配置时用 `_MissingKeyProvider`，应用照常启动 |
+| `DEEPSEEK_API_KEY` | 生产 provider 的 key。**不配也能启动并练习**，只是题目来自例题变形、答疑走兜底提示；课本导入会降级为只按标题切片段、题包生成回 503 | 未配置时用 `_MissingKeyProvider`，应用照常启动 |
 | `ADAPTIVE_MATH_DB` | SQLite 文件路径 | `backend/data/learning.sqlite3` |
+| `ADAPTIVE_MATH_CONFIG` | 集中配置路径 | `backend/app/data/config.json` |
 
 ## 演示动线（开题现场）
 
@@ -115,6 +118,15 @@ cd frontend && npm ci && npm run dev
 5. 刷新页面 —— 凭浏览器里的匿名 ID 回到同一进度，题目与对话不重来。
 6. 现场无网 / 无 key 时的降级演示：不配 `DEEPSEEK_API_KEY` 重启后端，全程仍能做题与答疑，题目上方与 Tutor 区各出现一句「暂时连不上」的统一提示，闭环不中断。
 7. 完整范围账号动线（可选）：设置页或侧栏「登录 / 注册」注册后，账号页显示 6 位邀请码；点侧栏底部「指导者端」注册指导者，输入邀请码添加学习者并查看掌握度。换设备用账号登录即可续上原进度，不注册的匿名路径完全不受影响。
+
+## 第二阶段本地演示动线（完整范围）
+
+详细步骤、命令与验收对照见 [`docs/phase-2-local-demo.md`](docs/phase-2-local-demo.md)。要点：
+
+1. **课本导入闭环**：`./start-dev.sh` 启动后进入指导者端「教材语料」上传教材/课表（AI 草案与题包生成需 `DEEPSEEK_API_KEY`；无 key 时上传降级为只切片段、题包生成回 503）→ 逐条审核接受知识点/先修边/教材片段/映射 → 为新知识点生成题包（例题 + 低/中/高三档题 + 难度带）→ 审核接受后新知识点合并进图谱并进入学习循环（指导者端「任务」可布置给已绑定学习者；总览可查看答题记录明细）。
+2. **默认 28 知识点图谱**：`GET /api/knowledge-graph` 返回 28 个知识点 / 36 条先修边，覆盖 20 以内、100 以内加减法与表内乘除法。基线 28 点随内容骨架提交，入库前与导入题包走同一套校验门（例题可被降级路径解析且等式有合法整数解、每道题过算式校验门、三档题与难度带齐全）；后续可继续通过课本导入闭环接受新知识点题包来扩充图谱，`tests/test_content.py` 逐点核验这套规则。
+3. **掌握度 v2 与到期复习**：默认 ELO + 遗忘曲线；`/api/progress` 每个知识点带 `rating`、`retention`、`review_due`。搁置超过半衰期（默认 7 天）后掌握度跌破阈值的知识点进入复习安排并优先被路径规划选中；本地快速演示可用 `ADAPTIVE_MATH_CONFIG` 临时调小 `elo_half_life_days`，确定性验证见 `tests/test_forgetting_review.py`。
+4. **模拟学生评估与算法对比**：运行下方离线 CLI，归档报告位于 [`docs/evaluation/phase-2/`](docs/evaluation/phase-2/README.md)。
 
 ## API 一览
 
@@ -154,8 +166,20 @@ cd frontend && npm ci && npm run dev
 | POST | `/guide/tasks/{task_id}/cancel` | 撤销任务；已做完回 409 |
 | POST | `/guide/learners/{learner_id}/messages` | 给已绑定学习者写一条留言；空留言回 422 |
 | GET | `/guide/messages` | 自己写过的留言，最近写的在前 |
+| POST | `/guide/corpus/uploads` | 上传教材/课表（base64 JSON），AI 起草待审核草案；模型不可用时降级为按标题切片段 |
+| GET | `/guide/corpus/uploads` | 历次上传与草案处理情况 |
+| GET | `/guide/corpus/uploads/{upload_id}/drafts` | 某次上传抽出的知识点/先修边/片段/映射草案 |
+| POST | `/guide/corpus/drafts/{draft_id}/accept` | 接受草案（请求体平铺覆盖字段）；涉及图谱的变更会触发协调者重载图谱 |
+| POST | `/guide/corpus/drafts/{draft_id}/reject` | 拒绝草案；已接受的不能改判拒绝（409） |
+| GET | `/guide/corpus/fragments` | 已入库教材片段与知识点映射，可按 `knowledge_point_id` 过滤 |
+| GET | `/guide/corpus/knowledge-points` | 已登记新知识点及题包状态（缺失/待审/已启用/已拒绝） |
+| POST | `/guide/corpus/knowledge-points/{point_id}/package` | 为新知识点生成题包（例题 + 三档题 + 难度带），落为待审核；provider 异常或输出不合规重试一次，仍失败记系统日志并回 503 |
+| POST | `/guide/corpus/knowledge-points/{point_id}/package/accept` | 接受并启用题包；已拒绝的题包需先重新生成（409）；成功后新知识点进入图谱与学习循环 |
+| POST | `/guide/corpus/knowledge-points/{point_id}/package/reject` | 拒绝待审题包；已启用的不能改判拒绝（409） |
 
-响应模型见 `backend/app/schemas.py`。口令用 PBKDF2-HMAC-SHA256 加盐慢哈希，明文不落库；会话令牌存 SQLite、经 HttpOnly + SameSite=Lax Cookie 传递。
+系统组其余端点：变式题审核 `GET /guide/questions`、`GET /guide/questions/stats`、`POST /guide/questions/{question_id}/review`；Token 统计 `GET /guide/token-stats`；系统日志 `GET /guide/logs`。
+
+响应模型见 `backend/app/schemas.py`（教材语料与题包响应模型在 `backend/app/corpus_api.py`）。口令用 PBKDF2-HMAC-SHA256 加盐慢哈希，明文不落库；会话令牌存 SQLite、经 HttpOnly + SameSite=Lax Cookie 传递。
 
 ## 可观测性（agent 轨迹）
 
@@ -251,10 +275,10 @@ DEEPSEEK_API_KEY=sk-... ./.venv/bin/python -m uvicorn app.main:app --reload --po
 
 ## 数据模型
 
-SQLite 十张表（`backend/app/db.py`）：
+SQLite 表（`backend/app/db.py`）：
 
 - `answer_records`：答题记录——学习者 ID、题目快照（ID/题面/知识点/难度档）、作答、对错、时间。**学习者的掌握度与难度档都由它推演，不另存状态。**
-- `generated_questions`：变式题缓存——按（知识点, 难度档, 档内第几题）唯一，含题面、答案、来源（`llm` / `fallback`）。内容是公共的，学习者之间共享同一道题；缓存是判分不错位的前提（LLM 输出不可复现）。
+- `generated_questions`：变式题缓存——按（知识点, 难度档, 档内第几题）唯一，含题面、答案、解题步骤、来源（`llm` / `fallback`）与审核状态（`review_status` / `reviewed_at`）。内容是公共的，学习者之间共享同一道题；缓存是判分不错位的前提（LLM 输出不可复现）。
 - `tutor_messages`：答疑消息——按（学习者, 题目）归属，含角色、正文、是否降级、时间。
 - `learners`：可选学习者账号——以原匿名 ID 为主键，加账号名、口令摘要与 6 位邀请码；注册不复制答题记录。
 - `guide_accounts`：指导者账号，与学习者 ID 空间隔离。
@@ -263,19 +287,50 @@ SQLite 十张表（`backend/app/db.py`）：
 - `learning_tasks`：**学习任务**——指导者、学习者、**知识点**、题量、截止时间、撤销时间，外加布置那一刻的答题游标（之后同知识点的作答才算任务进度）。进度不落库，每次从答题记录数出来。
 - `guide_messages`：**指导者**留言——指导者、学习者、正文、时间；学习者只读。
 - `agent_traces`：**agent 轨迹 v0**——13 字段（`id`、`ts`、`learner_id`、`agent`、`question_id`、`knowledge_point`、`difficulty`、`attempt`、`outcome`、`degraded_reason`、`provider`、`latency_ms`、`input_kind`、`output_summary`），`(learner_id, id)` 建索引供 `GET /guide/trace` 倒序取。**`agent` 存字符串、不用库枚举**（4 个月后加 `mastery_analysis` / `path_planning` 不改表）；不存 Token 用量（属 #8 完整范围）。
+- `llm_calls`：每次 provider 调用一行（含失败），记录 Token 统计；上游未上报 usage 时留 NULL，不伪造 0。
+- `system_logs`：结构化系统日志——降级事件、provider 错误、5xx、`corpus_extract`、`point_package`、`graph_merged_failed` 等。
+- 教材语料与课本导入闭环：`corpus_uploads`（上传原文）、`corpus_drafts`（待审/已接受/已拒绝草案）、`corpus_fragments`（已入库教材片段）、`knowledge_fragment_links`（知识点↔片段映射）、`extra_knowledge_points`（只登记的新知识点）、`extra_graph_edges`（扩展先修边）、`extra_point_packages`（新知识点题包：`pending` / `accepted` / `rejected`）。**只有 `accepted` 题包会由图谱加载合并进 `KnowledgeGraph`**，拒绝或损坏题包不影响基线图谱。
 
-内容骨架是人工整理的 10 个**知识点** / 11 条先修边 / 每点三档参考题与例题：`backend/app/data/knowledge_graph.json`。
+内容骨架是人工整理的 28 个**知识点** / 36 条先修边 / 每点三档参考题、例题与难度带：`backend/app/data/knowledge_graph.json`。这 28 个点入库时按与导入题包相同的校验门校验（例题可降级且等式有合法整数解、每题过算式校验门、三档与难度带齐全），之后也可继续用课本导入闭环扩充。
+
+## 离线模拟学生评估与掌握度算法对比
+
+离线脚本驱动真实学习循环（诊断→规划→练习→判分），用可注入 provider 扮演**模拟学生**，
+默认走离线 fake provider、不访问真实 API；固定随机种子与确定性时钟下报告可复现：
+
+```bash
+cd backend
+# 单算法报告（缺省掌握度算法为集中配置里的 elo）：输出 simulated_eval_report.json / .md
+./.venv/bin/python scripts/evaluate_simulated_students.py \
+    --students 3 --level 0.8 --error-pattern random --rounds 200 --seed 42 \
+    --output-dir ../docs/evaluation/phase-2
+# 并行对比滑动窗口与 ELO + 遗忘曲线：输出 simulated_eval_comparison.json / .md
+./.venv/bin/python scripts/evaluate_simulated_students.py \
+    --students 3 --level 0.8 --error-pattern random --rounds 200 --seed 42 \
+    --algorithm compare --output-dir ../docs/evaluation/phase-2
+```
+
+Windows 下把 `./.venv/bin/python` 换成 `./.venv/Scripts/python.exe`。
+
+- `--algorithm elo | sliding_window | compare`：指定单算法或并行对比；缺省沿用集中配置。
+- `--provider fake | offline | deepseek`：`fake`（默认，兼容旧用法）与 `offline` 都构造离线 `OfflineProvider`（报告里的 provider 名为 `offline`）；`deepseek` 需配置 `DEEPSEEK_API_KEY`。
+- 对比报告在同一批模拟学生（相同数量、水平、错误模式、轮次与种子）上分别运行两种算法，
+  每次运行使用独立 SQLite 与新建 provider；包含运行配置、算法参数、汇总指标对比
+  （差值 = `elo - sliding_window`）与各模拟学生对比，指标可由逐轮记录复算。
+- 已归档的离线评估报告与复现说明见 [`docs/evaluation/phase-2/`](docs/evaluation/phase-2/README.md)：3 名模拟学生、水平 0.8、`random` 错误模式、200 轮、种子 42，固定种子重跑逐字节一致。
 
 ## 测试与质量门
 
 ```bash
 cd backend
-./.venv/bin/python -m pytest -q                       # 311 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
+./.venv/bin/python -m pytest -q                       # 508 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
 ./.venv/bin/python -m mypy --strict app tests
 ./.venv/bin/python -m ruff check app tests
 ./.venv/bin/python -m ruff format --check app tests
-cd ../frontend && npm run build                               # vue-tsc 类型检查 + vite 构建
+cd ../frontend && npm run build                       # vue-tsc 类型检查 + vite 构建
 ```
+
+Windows 下把 `./.venv/bin/python` 换成 `./.venv/Scripts/python.exe`。
 
 测试口径（见 `.scratch/adaptive-math-tutor/spec.md` 的 Testing Decisions）：**主缝隙是 HTTP API 层**，断言学习者看到的题、反馈、进度与落库快照；LLM 由脚本化假 provider 驱动并可注入超时/坏输出，真实 DeepSeek 不进自动化测试。规格授权的两处辅助缝隙（滑动窗口**掌握度**、图谱选点）做函数级测试；校验门、例题变形、泄题判定、难度档另有纯函数测试——都是无 I/O 的确定性算法，边界用例在 HTTP 层构造代价过高（略超出规格点名的两处，属有意扩展）。流式答疑在 HTTP 缝隙断言**事件序列**（`delta` 拼起来等于 `done` 正文、降级与泄题截断路径），真实首片时机交给人工冒烟：
 
@@ -291,7 +346,10 @@ DEEPSEEK_API_KEY=sk-... ./.venv/bin/python scripts/smoke_deepseek_stream.py
 
 - **无 key 时的内容质量**：降级题来自例题程序化变形，题型单一；答疑是固定兜底提示。系统保证「闭环不中断」，不保证「讲解质量」。
 - **泄题判定是规则启发式**（`tutor_guidance.reveals_answer`）：隐蔽泄题可能漏判；模型偶发「等于 X」紧跟答案数字时可能误判，学习者会看到兜底提示但仍可继续解题。
-- **掌握度只是滑动窗口正确率**（最近 3 题，阈值 0.8），不是 ELO/遗忘曲线——那是完整范围的模型演进对比。
+- **掌握度默认是 ELO + 遗忘曲线**（能力评分 × 按半衰期衰减的记忆保持率，参数在 `config.json`），滑动窗口（最近 3 题正确率）保留为可配置对比基线；ELO 参数是演示默认值，未按真实学生数据标定。
+- **课本导入闭环的 AI 草案与题包生成依赖真实 provider**：未配置 `DEEPSEEK_API_KEY` 时上传只降级为按标题切片段、题包生成返回 503（学习循环本身仍可走降级题与兜底提示）；完整闭环由自动化测试与配置 key 后的本地演示覆盖。
+- **离线评估只衡量学习循环与算法**：默认 provider 是离线 `OfflineProvider`（确定性出题变形与模拟学生作答），不代表真实 LLM 出题/讲解质量；固定种子下可逐字节复现。
+- **遗忘复习的本地 UI 演示需要缩短半衰期**：默认半衰期 7 天，正常使用时到期复习不会立刻出现；可按 [`docs/phase-2-local-demo.md`](docs/phase-2-local-demo.md) 用临时配置调小 `elo_half_life_days`，或直接运行确定性时钟测试 `tests/test_forgetting_review.py`。
 - **不做诊断题组**：新学习者从入口知识点、中性先验起步，前几题的表现决定后面去哪。
 - **调参偏紧**：窗口 3 / 阈值 0.8 / 连对 2 升档 ⇒ 掌握一个知识点要连对 3 题且含一道高档题；演示前可按需放宽 `config.json`。
 - **单机单实例**：SQLite、无部署/并发优化/移动端适配；这是演示范围明确排除的。
@@ -313,14 +371,18 @@ backend/
   app/
     api.py                  HTTP 端点（只做适配）
     coordinator.py          协调者：学习循环阶段流转 + 答疑编排
-    mastery.py  sliding_window.py   学情分析：掌握度
+    mastery.py  elo.py  sliding_window.py   学情分析：ELO + 遗忘曲线 / 滑动窗口基线
     graph.py                路径规划选点 + 内容骨架校验
     difficulty.py           难度档与出题位推演
     question_generation.py  出题：调 provider、过校验门、重试
     question_validation.py  校验门：算式正确性、数值范围、档位相符
     question_fallback.py    出题降级：例题程序化变形
     tutor.py  tutor_guidance.py     Tutor 与泄题判定
-    providers/              provider 层（deepseek / fake / retry）
+    corpus.py  corpus_api.py        教材语料与图谱构建（上传/草案审核/片段映射）
+    point_package.py        新知识点题包：AI 起草、校验、审核启用与合并
+    review.py  review_api.py        变式题审核
+    simulated_evaluation.py  simulated_student.py  evaluation_cli.py    离线评估与报告
+    providers/              provider 层（deepseek / fake / offline / retry）
     db.py  models.py  records.py  content.py  config.py  schemas.py
     security.py            口令哈希、会话令牌、6 位邀请码
     accounts.py            学习者/指导者账号、绑定关系、会话仓储
@@ -328,12 +390,17 @@ backend/
     account_api.py  guide_api.py    账号端点与 /guide 区
     task_api.py  message_api.py  tasks.py  guide_messages.py    学习任务与留言
     agent_traces.py         agent 轨迹埋点（trace v0）：写一行、读时间线
+    llm_calls.py  usage_api.py  usage_stats.py    Token 统计
+    system_log.py  log_api.py  log_query.py       结构化系统日志
     data/                   config.json、knowledge_graph.json
+  scripts/
+    evaluate_simulated_students.py  离线模拟学生评估 / 算法对比 CLI
   tests/                    HTTP 缝隙测试 + 假 provider
 frontend/
   src/App.vue               壳：可收起侧栏 + 顶栏三档字号 + 两端切换
   src/views/                PracticeView 练习页（块模型 + Tutor 真流式）、AnalyticsView 学习分析、SettingsView 设置、AuthView 学习者账号
-  src/GuideApp.vue          指导者端：登录注册 + 总览（凭邀请码添加学习者）
+  src/views/guide/          指导者端：教材语料、变式题审核、任务、留言、评委区、Token 统计、系统日志
+  src/GuideApp.vue          指导者端：登录注册 + 总览（凭邀请码添加学习者、掌握度与练习记录）
   src/styles.css            Notion 令牌与基础件（块 / callout / 按钮 / 输入 / 条形）
   src/fontScale.ts          三档字号（html[data-fs] + localStorage）
   src/learner.ts            匿名学习者 ID（localStorage）
@@ -341,6 +408,8 @@ frontend/
 docs/
   adr/0001-…                手写编排 / provider 解耦的决策
   adr/0002-…                移除 Element Plus、UI 组件全部手写的决策
+  phase-2-local-demo.md     第二阶段本地演示动线与验收对照
+  evaluation/phase-2/       模拟学生评估与算法对比归档报告
   agents/                   agent 协作约定（工单、triage、领域文档）
 GLOSSARY.md                 领域词汇表（写文档与命名先查它）
 start-dev.sh                一键起前后端
@@ -349,6 +418,8 @@ start-dev.sh                一键起前后端
 ## 文档索引
 
 - [`GLOSSARY.md`](GLOSSARY.md)：领域用语，文档与代码命名以此为准
+- [`docs/phase-2-local-demo.md`](docs/phase-2-local-demo.md)：第二阶段本地演示动线、遗忘复习与评估 CLI 复现、验收对照
+- [`docs/evaluation/phase-2/README.md`](docs/evaluation/phase-2/README.md)：第二阶段离线模拟学生评估与算法对比归档报告说明
 - [`docs/adr/0001-handwritten-agent-orchestration.md`](docs/adr/0001-handwritten-agent-orchestration.md)：为什么手写编排、为什么 provider 要解耦
 - [`docs/adr/0002-remove-element-plus-handwritten-ui.md`](docs/adr/0002-remove-element-plus-handwritten-ui.md)：为什么移除 Element Plus、UI 组件全部手写
 - [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)、[`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)、[`docs/agents/domain.md`](docs/agents/domain.md)：agent 协作与工单约定

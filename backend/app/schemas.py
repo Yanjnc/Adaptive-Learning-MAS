@@ -7,7 +7,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.agent_traces import AgentTrace
-from app.config import load_config
+from app.config import MasteryAlgorithm, load_config
 from app.coordinator import LearningProgress, TutorExchange
 from app.guide_messages import MAX_MESSAGE_CHARS, GuideMessage
 from app.models import AnswerRecord, Difficulty, Question
@@ -53,28 +53,57 @@ class CurrentExampleOut(BaseModel):
 
 
 class RecentAttemptOut(BaseModel):
-    """滑动窗口里的一次作答：逐条对错与时间，掌握度面板按条渲染（#13）。"""
+    """参与掌握度估计的一次作答：逐条对错与时间，掌握度面板按条渲染（#13）。"""
 
     question_id: str
     correct: bool
     ts: str
 
 
+class EloParamsOut(BaseModel):
+    """ELO + 遗忘曲线的参数口径（权威值在 config.json）。"""
+
+    k_factor: float
+    rating_scale: float
+    initial_rating: float
+    reference_rating: float
+    half_life_days: float
+    difficulty_ratings: dict[str, float]
+
+
+class MasteryModelOut(BaseModel):
+    """当前生效的掌握度算法口径：前端据此渲染说明，不写死滑动窗口假设。
+
+    ``window_size`` 只在滑动窗口算法下有值；``elo`` 只在 ELO 算法下有值。
+    """
+
+    algorithm: MasteryAlgorithm
+    threshold: float
+    prior: float
+    window_size: int | None
+    elo: EloParamsOut | None
+
+
 class MasteryOut(BaseModel):
     """单个知识点的掌握度连同它的估计口径。
 
-    先验、达标阈值、窗口大小都由后端随行下发（权威值在 config.json）——前端
+    先验、达标阈值与算法参数都由后端随行下发（权威值在 config.json）——前端
     不再写死 0.8/3，改配置一处生效（#13 D1）。``mastery`` 为 null 表示还没
     练过、没有估计；``sample_sufficient=False`` 时它只是中性先验。
+    ``rating`` 与 ``retention`` 是 ELO 算法的能力评分与记忆保持率，滑动窗口下为 null。
+    ``review_due`` 表示该知识点按遗忘曲线已到期待复习。
     """
 
     knowledge_point: KnowledgePointOut
     mastery: float | None
     prior: float
     threshold: float
-    window_size: int
+    window_size: int | None
     sample_sufficient: bool
     recent_attempts: list[RecentAttemptOut]
+    rating: float | None = None
+    retention: float | None = None
+    review_due: bool = False
 
 
 class ProgressOut(BaseModel):
@@ -84,12 +113,31 @@ class ProgressOut(BaseModel):
     mastered_points: int
     total_points: int
     completed: bool
+    mastery_model: MasteryModelOut
     mastery: list[MasteryOut]
     task: TaskOut | None
 
     @classmethod
     def from_progress(cls, progress: LearningProgress) -> ProgressOut:
         config = load_config()
+        sliding = progress.mastery_algorithm is MasteryAlgorithm.SLIDING_WINDOW
+        window_size = config.mastery_window_size if sliding else None
+        elo = (
+            None
+            if sliding
+            else EloParamsOut(
+                k_factor=config.elo_k_factor,
+                rating_scale=config.elo_rating_scale,
+                initial_rating=config.elo_initial_rating,
+                reference_rating=config.elo_reference_rating,
+                half_life_days=config.elo_half_life_days,
+                difficulty_ratings={
+                    "low": config.elo_difficulty_low,
+                    "medium": config.elo_difficulty_medium,
+                    "high": config.elo_difficulty_high,
+                },
+            )
+        )
         return cls(
             knowledge_point=KnowledgePointOut(
                 id=progress.knowledge_point.id,
@@ -98,6 +146,13 @@ class ProgressOut(BaseModel):
             mastered_points=progress.mastered_points,
             total_points=progress.total_points,
             completed=progress.completed,
+            mastery_model=MasteryModelOut(
+                algorithm=progress.mastery_algorithm,
+                threshold=config.mastery_threshold,
+                prior=config.neutral_prior_mastery,
+                window_size=window_size,
+                elo=elo,
+            ),
             mastery=[
                 MasteryOut(
                     knowledge_point=KnowledgePointOut(
@@ -107,7 +162,7 @@ class ProgressOut(BaseModel):
                     mastery=entry.mastery,
                     prior=config.neutral_prior_mastery,
                     threshold=config.mastery_threshold,
-                    window_size=config.mastery_window_size,
+                    window_size=window_size,
                     sample_sufficient=entry.sample_sufficient,
                     recent_attempts=[
                         RecentAttemptOut(
@@ -117,6 +172,9 @@ class ProgressOut(BaseModel):
                         )
                         for attempt in entry.recent_attempts
                     ],
+                    rating=entry.rating,
+                    retention=entry.retention,
+                    review_due=entry.review_due,
                 )
                 for entry in progress.mastery
             ],

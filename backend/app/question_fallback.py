@@ -1,27 +1,31 @@
 """出题降级：provider 报错或 LLM 坏输出耗尽重试时，基于例题做程序化变形。
 
 纯函数、无 I/O：不调 provider、不落库。产物同样要过校验门——这里自己解析
-例题、自己算答案，**不复用**校验门的私有实现，校验门才是独立的第二道检查。
+例题、自己算答案，与校验门共用纯算术核心（``app.arithmetic``），但题面解析
+与难度档检查仍各自独立，校验门才是第二道检查。
 变形是确定性的：先把合格候选收进池、按数值排序，再按难度档与出题位取一道，
 同样输入永远得到同一道题；同一档内换出题位就能换题。
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Literal
 
+from app.arithmetic import (
+    FULL_WIDTH,
+    TOKEN,
+    InvalidArithmetic,
+    apply_operator,
+    evaluate_precedence,
+    solve_unknown_operand,
+)
 from app.graph import KnowledgePointNode
 from app.models import Difficulty
 from app.question_generation import QuestionDraft, QuestionGenerationError
 from app.question_validation import QuestionInvalid, validate_question, validate_solution
 
-_FULL_WIDTH = str.maketrans(
-    {"＋": "+", "－": "-", "−": "-", "＝": "=", "？": "?", "，": ",", "　": " "}
-)
-_TOKEN = re.compile(r"\d+|[+\-?]")
 _DELTAS = (1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8, 9, -9, 10, -10)
 # 校验门允许 0，但 0 操作数会让练习题退化成「2 + 0」「2 - 2」；生成侧要求
 # 每个操作数至少为 1。这是收紧候选，不是放宽校验门。
@@ -59,11 +63,12 @@ class _Chain:
 
 @dataclass(frozen=True)
 class _Unknown:
-    """B 型：求未知加数，如 ``6 + ? = 10`` 或 ``? + 8 = 13``。"""
+    """B 型：求未知数，如 ``6 + ? = 10``、``? ÷ 7 = 4``。"""
 
     known: int
     unknown_on_left: bool
     total: int
+    operator: str
 
 
 @dataclass(frozen=True)
@@ -207,15 +212,19 @@ def _unknown_candidates(template: _Unknown) -> Iterator[_Candidate]:
         for target in ("known", "total"):
             known = template.known + (delta if target == "known" else 0)
             total = template.total + (delta if target == "total" else 0)
-            answer = total - known
-            if known < _MIN_OPERAND or answer < _MIN_OPERAND:
+            if known < _MIN_OPERAND:
                 continue
-            stem = _format_unknown(known, template.unknown_on_left, total)
+            answer = _solve_unknown(template.operator, known, template.unknown_on_left, total)
+            if answer is None or answer < _MIN_OPERAND:
+                continue
+            stem = _format_unknown(known, template.unknown_on_left, total, template.operator)
             yield _Candidate(
                 stem=stem,
                 answer=answer,
-                solution=f"{total} - {known} = {answer}",
-                feature=_binary_feature("+", known, answer),
+                solution=_format_unknown_solution(
+                    template.operator, known, template.unknown_on_left, total, answer
+                ),
+                feature=_binary_feature(template.operator, known, answer),
                 signature=(known >= 10, total >= 10),
                 magnitude=known + answer,
             )
@@ -259,8 +268,12 @@ def _feature(template: _Template) -> str | None:
     if isinstance(template, _Chain):
         return _chain_feature(template.operands, template.operators)
     if isinstance(template, _Unknown):
-        answer = template.total - template.known
-        return _binary_feature("+", template.known, answer)
+        answer = _solve_unknown(
+            template.operator, template.known, template.unknown_on_left, template.total
+        )
+        return (
+            None if answer is None else _binary_feature(template.operator, template.known, answer)
+        )
     return _binary_feature(template.operator, template.x, template.y)
 
 
@@ -280,26 +293,33 @@ def _chain_feature(operands: tuple[int, ...], operators: tuple[str, ...]) -> str
     return _binary_feature(operators[0], operands[0], operands[1])
 
 
-def _binary_feature(operator: str, left: int, right: int) -> str:
+def _binary_feature(operator: str, left: int, right: int) -> str | None:
     """两项加减法的语义特征：加法看个位是否满十，减法看个位是否不够减。"""
     if operator == "+":
         return "carry" if left % 10 + right % 10 >= 10 else "none"
-    return "borrow" if left % 10 < right % 10 else "none"
+    if operator == "-":
+        return "borrow" if left % 10 < right % 10 else "none"
+    return None
 
 
 def _evaluate_chain(operands: tuple[int, ...], operators: tuple[str, ...]) -> int | None:
-    value = operands[0]
-    for operator, operand in zip(operators, operands[1:], strict=True):
-        result = _apply(operator, value, operand)
-        if result is None:
-            return None
-        value = result
+    value, _ = _evaluate_with_steps(operands, operators)
     return value
 
 
+def _evaluate_with_steps(
+    operands: tuple[int, ...], operators: tuple[str, ...]
+) -> tuple[int | None, list[str]]:
+    """按四则优先级求值并生成分步等式；返回 (值, 步骤列表)。"""
+    value, steps = evaluate_precedence(operands, operators, _apply)
+    return value, [f"{step.left} {step.operator} {step.right} = {step.result}" for step in steps]
+
+
 def _apply(operator: str, left: int, right: int) -> int | None:
-    value = left + right if operator == "+" else left - right
-    return None if value < 0 else value
+    try:
+        return apply_operator(operator, left, right)
+    except InvalidArithmetic:
+        return None
 
 
 def _resolve(reference: _Ref, result: int, x: int, y: int) -> int:
@@ -320,20 +340,42 @@ def _format_chain(operands: tuple[int, ...], operators: tuple[str, ...]) -> str:
 
 
 def _format_chain_solution(operands: tuple[int, ...], operators: tuple[str, ...]) -> str:
-    """把左结合链一步步写成等式：``7 + 6 - 5 = ?`` → ``7 + 6 = 13，13 - 5 = 8``。"""
-    steps: list[str] = []
-    value = operands[0]
-    for operator, operand in zip(operators, operands[1:], strict=True):
-        result = value + operand if operator == "+" else value - operand
-        steps.append(f"{value} {operator} {operand} = {result}")
-        value = result
+    """把链式表达式一步步写成等式，按四则优先级先乘除后加减。"""
+    _, steps = _evaluate_with_steps(operands, operators)
     return "，".join(steps)
 
 
-def _format_unknown(known: int, unknown_on_left: bool, total: int) -> str:
+def _format_unknown(known: int, unknown_on_left: bool, total: int, operator: str) -> str:
     if unknown_on_left:
-        return f"? + {known} = {total}"
-    return f"{known} + ? = {total}"
+        return f"? {operator} {known} = {total}"
+    return f"{known} {operator} ? = {total}"
+
+
+def _solve_unknown(operator: str, known: int, unknown_on_left: bool, total: int) -> int | None:
+    """反推未知数；除零、不能整除或结果为负都返回 None。"""
+    try:
+        return solve_unknown_operand(operator, known, unknown_on_left, total)
+    except InvalidArithmetic:
+        return None
+
+
+def _format_unknown_solution(
+    operator: str, known: int, unknown_on_left: bool, total: int, answer: int
+) -> str:
+    """把反推过程写成一条成立的等式。"""
+    if operator == "+":
+        return f"{total} - {known} = {answer}"
+    if operator == "-":
+        return (
+            f"{known} - {total} = {answer}"
+            if not unknown_on_left
+            else f"{total} + {known} = {answer}"
+        )
+    if operator == "×":
+        return f"{total} ÷ {known} = {answer}"
+    if unknown_on_left:
+        return f"{total} × {known} = {answer}"
+    return f"{known} ÷ {total} = {answer}"
 
 
 def _parse_example(stem: str) -> _Template:
@@ -367,7 +409,7 @@ def _parse_chain(text: str) -> _Chain:
                 raise QuestionGenerationError(f"无法识别的表达式: {text!r}")
             operands.append(int(token))
         else:
-            if token not in {"+", "-"}:
+            if token not in {"+", "-", "×", "÷"}:
                 raise QuestionGenerationError(f"无法识别的表达式: {text!r}")
             operators.append(token)
     return _Chain(operands=tuple(operands), operators=tuple(operators))
@@ -375,15 +417,15 @@ def _parse_chain(text: str) -> _Chain:
 
 def _parse_unknown(text: str, total: int) -> _Unknown:
     tokens = _tokenize(text)
-    if len(tokens) != 3 or tokens[1] != "+":
-        raise QuestionGenerationError(f"无法识别的未知加数题: {text!r}")
+    if len(tokens) != 3 or tokens[1] not in {"+", "-", "×", "÷"}:
+        raise QuestionGenerationError(f"无法识别的未知数题: {text!r}")
 
-    left, _, right = tokens
+    left, operator, right = tokens
     if left == "?" and right.isdigit():
-        return _Unknown(known=int(right), unknown_on_left=True, total=total)
+        return _Unknown(known=int(right), unknown_on_left=True, total=total, operator=operator)
     if left.isdigit() and right == "?":
-        return _Unknown(known=int(left), unknown_on_left=False, total=total)
-    raise QuestionGenerationError(f"无法识别的未知加数题: {text!r}")
+        return _Unknown(known=int(left), unknown_on_left=False, total=total, operator=operator)
+    raise QuestionGenerationError(f"无法识别的未知数题: {text!r}")
 
 
 def _parse_relation(given: str, target: str) -> _Relation:
@@ -437,11 +479,37 @@ def _split_equation(part: str) -> tuple[str, str]:
 
 def _tokenize(text: str) -> list[str]:
     compact = "".join(text.split())
-    tokens = _TOKEN.findall(compact)
+    tokens = TOKEN.findall(compact)
     if "".join(tokens) != compact:
         raise QuestionGenerationError(f"无法识别的表达式: {text!r}")
     return tokens
 
 
 def _normalise(stem: str) -> str:
-    return stem.translate(_FULL_WIDTH)
+    return stem.translate(FULL_WIDTH)
+
+
+def _template_answer(template: _Template) -> int | None:
+    """算出例题等式的合法整数答案；无整数解、除零、除不尽或负数返回 None。"""
+    if isinstance(template, _Chain):
+        return _evaluate_chain(template.operands, template.operators)
+    if isinstance(template, _Unknown):
+        return _solve_unknown(
+            template.operator, template.known, template.unknown_on_left, template.total
+        )
+    given = _apply(template.operator, template.x, template.y)
+    if given is None:
+        return None
+    left = _resolve(template.target_left, given, template.x, template.y)
+    right = _resolve(template.target_right, given, template.x, template.y)
+    return _apply(template.target_operator, left, right)
+
+
+def validate_example_template(stem: str) -> None:
+    """校验例题题面可被降级路径解析且等式有合法整数解；不合法抛 ``QuestionInvalid``。"""
+    try:
+        template = _parse_example(stem)
+    except QuestionGenerationError as exc:
+        raise QuestionInvalid(str(exc)) from exc
+    if _template_answer(template) is None:
+        raise QuestionInvalid(f"例题等式没有合法整数解: {stem!r}")

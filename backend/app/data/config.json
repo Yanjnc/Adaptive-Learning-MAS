@@ -1,7 +1,16 @@
 {
+  "mastery_algorithm": "elo",
   "mastery_window_size": 3,
   "mastery_threshold": 0.8,
   "neutral_prior_mastery": 0.5,
+  "elo_k_factor": 64,
+  "elo_rating_scale": 100,
+  "elo_initial_rating": 1000,
+  "elo_reference_rating": 1000,
+  "elo_difficulty_low": 900,
+  "elo_difficulty_medium": 1000,
+  "elo_difficulty_high": 1100,
+  "elo_half_life_days": 7,
   "correct_streak_to_raise_difficulty": 2,
   "wrong_streak_to_lower_difficulty": 1,
   "question_generation_attempts": 3
