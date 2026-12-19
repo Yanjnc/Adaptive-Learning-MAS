@@ -7,9 +7,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -146,6 +147,72 @@ class EvaluationReport(BaseModel):
     config: ReportConfig
     students: list[StudentReport]
     metrics: BatchMetrics
+
+
+class MetricComparison(BaseModel):
+    """两种算法在同一项汇总指标上的对比；``delta = elo - sliding_window``。"""
+
+    metric: str
+    label: str
+    elo: float | None
+    sliding_window: float | None
+    delta: float | None
+
+
+class ComparisonReport(BaseModel):
+    """掌握度算法对比报告：同一配置下两种算法的完整报告与指标差值。"""
+
+    schema_version: int = SCHEMA_VERSION
+    evaluation: EvaluationConfig
+    question_provider: str
+    student_provider: str
+    configs: dict[str, AppConfig]
+    reports: dict[str, EvaluationReport]
+    metrics: list[MetricComparison]
+
+
+COMPARISON_ALGORITHMS: tuple[MasteryAlgorithm, ...] = (
+    MasteryAlgorithm.ELO,
+    MasteryAlgorithm.SLIDING_WINDOW,
+)
+"""对比报告固定并行运行的两种算法（顺序即报告中的呈现顺序）。"""
+
+_METRIC_COMPARISONS: tuple[tuple[str, str, Callable[[BatchMetrics], float | None]], ...] = (
+    ("total_answers", "总答题数", lambda metrics: float(metrics.total_answers)),
+    ("accuracy", "总体正确率", lambda metrics: metrics.accuracy),
+    (
+        "mean_final_mastery",
+        "平均最终掌握度",
+        lambda metrics: metrics.mastery.mean_final_mastery,
+    ),
+    (
+        "mean_mastered_rate",
+        "平均掌握率",
+        lambda metrics: metrics.mastery.mean_mastered_rate,
+    ),
+    ("completion_rate", "完成率", lambda metrics: metrics.mastery.completion_rate),
+    (
+        "mean_rounds_to_completion",
+        "平均完成轮次",
+        lambda metrics: metrics.mastery.mean_rounds_to_completion,
+    ),
+    (
+        "mean_mastery_gain",
+        "平均掌握度增益",
+        lambda metrics: metrics.mastery.mean_mastery_gain,
+    ),
+    (
+        "mean_points_visited",
+        "平均路径覆盖知识点数",
+        lambda metrics: metrics.path_planning.mean_points_visited,
+    ),
+    (
+        "prerequisite_violation_rate",
+        "前置知识点违规率",
+        lambda metrics: metrics.path_planning.prerequisite_violation_rate,
+    ),
+    ("mean_fit_score", "难度贴合度", lambda metrics: metrics.difficulty_fit.mean_fit_score),
+)
 
 
 class _EvaluationClock:
@@ -289,13 +356,17 @@ def run_batch_evaluation(
     student_provider: LLMProvider | None = None,
     database_path: Path | None = None,
     graph: KnowledgeGraph | None = None,
+    algorithm: MasteryAlgorithm | None = None,
 ) -> EvaluationReport:
-    """批量运行真实学习循环（诊断→规划→练习→判分），返回可复现评估报告。"""
+    """批量运行真实学习循环（诊断→规划→练习→判分），返回可复现评估报告。
+
+    ``algorithm`` 缺省沿用集中配置；指定时只在本次运行内覆盖掌握度算法，
+    结束后恢复原配置。
+    """
     resolved_student_provider = (
         student_provider if student_provider is not None else question_provider
     )
-    with _database_env(database_path):
-        app_config = load_config()
+    with _algorithm_config(algorithm) as app_config, _database_env(database_path):
         loaded_graph = graph if graph is not None else load_knowledge_graph()
         ensure_schema()
         students: list[StudentReport] = []
@@ -349,6 +420,44 @@ def run_batch_evaluation(
             students=students,
             metrics=_aggregate(students),
         )
+
+
+def run_comparison_evaluation(
+    config: EvaluationConfig,
+    *,
+    question_provider_factory: Callable[[], LLMProvider],
+    student_provider_factory: Callable[[], LLMProvider] | None = None,
+    database_path: Path | None = None,
+    graph: KnowledgeGraph | None = None,
+) -> ComparisonReport:
+    """同一配置下分别用两种掌握度算法运行模拟学生评估，返回可复现对比报告。
+
+    每次运行都从 factory 新建 provider 并使用独立 SQLite，避免上一次运行的出题位
+    计数或答题记录影响下一次；模拟学生配置与随机种子保持一致。
+    """
+    reports: dict[str, EvaluationReport] = {}
+    for algorithm in COMPARISON_ALGORITHMS:
+        question_provider = question_provider_factory()
+        student_provider = (
+            student_provider_factory() if student_provider_factory is not None else None
+        )
+        reports[algorithm.value] = run_batch_evaluation(
+            config,
+            question_provider=question_provider,
+            student_provider=student_provider,
+            database_path=_algorithm_database_path(database_path, algorithm),
+            graph=graph,
+            algorithm=algorithm,
+        )
+    first = reports[COMPARISON_ALGORITHMS[0].value]
+    return ComparisonReport(
+        evaluation=config,
+        question_provider=first.config.question_provider,
+        student_provider=first.config.student_provider,
+        configs={algorithm: report.config.app_config for algorithm, report in reports.items()},
+        reports=reports,
+        metrics=_compare_metrics(reports),
+    )
 
 
 def render_markdown(report: EvaluationReport) -> str:
@@ -472,6 +581,123 @@ def render_markdown(report: EvaluationReport) -> str:
     return "\n".join(lines)
 
 
+def render_comparison_markdown(report: ComparisonReport) -> str:
+    """把算法对比报告渲染成可直接引用的 Markdown（确定性输出）。"""
+    evaluation = report.evaluation
+    elo_config = report.configs[MasteryAlgorithm.ELO.value]
+    sliding_config = report.configs[MasteryAlgorithm.SLIDING_WINDOW.value]
+    lines: list[str] = [
+        "# 掌握度算法对比报告",
+        "",
+        "## 运行配置",
+        "",
+        "| 配置项 | 值 |",
+        "| --- | --- |",
+        f"| 模拟学生数量 | {evaluation.students} |",
+        f"| 水平 | {evaluation.level:.2f} |",
+        f"| 错误模式 | {evaluation.error_pattern.value} |",
+        f"| 运行轮次 | {evaluation.rounds} |",
+        f"| 随机种子 | {evaluation.seed} |",
+        f"| 出题 provider | {report.question_provider} |",
+        f"| 模拟学生 provider | {report.student_provider} |",
+        "| 对比算法 | elo / sliding_window |",
+        f"| 掌握度阈值 | {elo_config.mastery_threshold} |",
+        f"| 中性先验掌握度 | {elo_config.neutral_prior_mastery} |",
+        f"| 连对升档阈值 | {elo_config.correct_streak_to_raise_difficulty} |",
+        f"| 答错降档阈值 | {elo_config.wrong_streak_to_lower_difficulty} |",
+        "",
+        "## 算法参数",
+        "",
+        "| 参数 | elo | sliding_window |",
+        "| --- | --- | --- |",
+        "| 掌握度算法 | "
+        f"{elo_config.mastery_algorithm.value} | {sliding_config.mastery_algorithm.value} |",
+        f"| 掌握度滑动窗口 | — | {sliding_config.mastery_window_size} |",
+        f"| ELO 步长 K | {elo_config.elo_k_factor} | — |",
+        f"| ELO 尺度 | {elo_config.elo_rating_scale} | — |",
+        f"| ELO 初始评分 | {elo_config.elo_initial_rating} | — |",
+        f"| ELO 参考评分 | {elo_config.elo_reference_rating} | — |",
+        "| ELO 难度评分（低/中/高） | "
+        f"{elo_config.elo_difficulty_low} / {elo_config.elo_difficulty_medium} / "
+        f"{elo_config.elo_difficulty_high} | — |",
+        f"| 遗忘曲线半衰期（天） | {elo_config.elo_half_life_days} | — |",
+        "",
+        "## 汇总指标对比",
+        "",
+        "| 指标 | elo | sliding_window | 差值（elo - sliding_window） |",
+        "| --- | --- | --- | --- |",
+    ]
+    for metric in report.metrics:
+        lines.append(
+            f"| {metric.label} | {_format_optional(metric.elo)} "
+            f"| {_format_optional(metric.sliding_window)} "
+            f"| {_format_optional(metric.delta)} |"
+        )
+    lines.extend(
+        [
+            "",
+            "## 各模拟学生对比",
+            "",
+            "| 序号 | 种子 | 算法 | 答题数 | 正确率 | 掌握知识点 | 完成轮次 "
+            "| 难度贴合度 | 前置违规 |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
+    )
+    for algorithm in COMPARISON_ALGORITHMS:
+        for student in report.reports[algorithm.value].students:
+            student_metrics = student.metrics
+            lines.append(
+                f"| {student.student_index} | {student.config.seed} | {algorithm.value} "
+                f"| {student_metrics.total_answers} | {_format_number(student_metrics.accuracy)} "
+                f"| {student_metrics.mastered_points}/{student_metrics.total_points} "
+                f"| {_format_optional(_optional_round(student_metrics.rounds_to_completion))} "
+                f"| {_format_number(student_metrics.difficulty_fit)} "
+                f"| {student_metrics.prerequisite_violations} |"
+            )
+    lines.extend(
+        [
+            "",
+            "## 指标口径",
+            "",
+            "- 对比在相同评估配置（模拟学生数量、水平、错误模式、运行轮次、随机种子）下"
+            "分别运行两种掌握度算法；",
+            "- 差值 = elo - sliding_window，正值表示 ELO + 遗忘曲线在该指标上更高；"
+            "无定义时记作 —；",
+            "- 每次运行使用独立 SQLite 与新建的离线 provider，答题记录与出题位互不干扰；",
+            "- 掌握度收敛、路径规划与难度贴合度口径同单算法评估报告，"
+            "可由随报告保存的逐轮记录复算。",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+@contextmanager
+def _algorithm_config(algorithm: MasteryAlgorithm | None) -> Iterator[AppConfig]:
+    """为一次评估临时覆盖集中配置里的掌握度算法，结束后恢复环境与缓存。"""
+    previous = os.environ.get("ADAPTIVE_MATH_CONFIG")
+    load_config.cache_clear()
+    base = load_config()
+    if algorithm is None or base.mastery_algorithm is algorithm:
+        yield base
+        return
+    data = base.model_dump(mode="json")
+    data["mastery_algorithm"] = algorithm.value
+    with tempfile.TemporaryDirectory(prefix="sim-eval-config-") as directory:
+        path = Path(directory) / "config.json"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.environ["ADAPTIVE_MATH_CONFIG"] = str(path)
+        load_config.cache_clear()
+        try:
+            yield load_config()
+        finally:
+            if previous is None:
+                os.environ.pop("ADAPTIVE_MATH_CONFIG", None)
+            else:
+                os.environ["ADAPTIVE_MATH_CONFIG"] = previous
+            load_config.cache_clear()
+
+
 @contextmanager
 def _database_env(database_path: Path | None) -> Iterator[None]:
     """为一次评估提供隔离的 SQLite：指定路径或临时文件，结束后恢复环境变量。"""
@@ -492,6 +718,40 @@ def _database_env(database_path: Path | None) -> Iterator[None]:
             os.environ["ADAPTIVE_MATH_DB"] = previous
         if temporary is not None:
             temporary.cleanup()
+
+
+def _algorithm_database_path(
+    database_path: Path | None, algorithm: MasteryAlgorithm
+) -> Path | None:
+    """对比运行时给每种算法分配独立的 SQLite 文件，避免答题记录互相污染。"""
+    if database_path is None:
+        return None
+    return database_path.with_name(f"{database_path.stem}-{algorithm.value}{database_path.suffix}")
+
+
+def _compare_metrics(reports: dict[str, EvaluationReport]) -> list[MetricComparison]:
+    """从两种算法的汇总指标提取可比较项，并计算 elo - sliding_window 差值。"""
+    elo_metrics = reports[MasteryAlgorithm.ELO.value].metrics
+    sliding_metrics = reports[MasteryAlgorithm.SLIDING_WINDOW.value].metrics
+    comparisons: list[MetricComparison] = []
+    for metric, label, extract in _METRIC_COMPARISONS:
+        elo_value = extract(elo_metrics)
+        sliding_value = extract(sliding_metrics)
+        delta = (
+            elo_value - sliding_value
+            if elo_value is not None and sliding_value is not None
+            else None
+        )
+        comparisons.append(
+            MetricComparison(
+                metric=metric,
+                label=label,
+                elo=elo_value,
+                sliding_window=sliding_value,
+                delta=delta,
+            )
+        )
+    return comparisons
 
 
 def _aggregate(students: list[StudentReport]) -> BatchMetrics:
