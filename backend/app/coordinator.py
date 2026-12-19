@@ -88,9 +88,10 @@ class PointMastery:
     """单个知识点的掌握度与它的口径：None 表示还没练过、没有估计。
 
     ``sample_sufficient`` 说明这份估计是不是有证据的估计；不足时 ``mastery``
-    只是中性先验。``recent_attempts`` 是参与展示的作答，逐条对错给掌握度面板
+    只是中性先验。    ``recent_attempts`` 是参与展示的作答，逐条对错给掌握度面板
     展示（#13）——前端不再自己写死「阈值 0.8 / 窗口 3」。``rating`` 与
-    ``retention`` 只在 ELO + 遗忘曲线算法下有值。
+    ``retention`` 只在 ELO + 遗忘曲线算法下有值；``review_due`` 表示按遗忘
+    曲线已到期待复习。
     """
 
     knowledge_point: KnowledgePoint
@@ -99,6 +100,7 @@ class PointMastery:
     recent_attempts: list[RecentAttempt]
     rating: float | None
     retention: float | None
+    review_due: bool
 
 
 @dataclass(frozen=True)
@@ -607,6 +609,7 @@ class Coordinator:
                     recent_attempts=located.profile.recent_attempts(known.id, window_size),
                     rating=located.profile.ratings[known.id],
                     retention=located.profile.retention[known.id],
+                    review_due=known.id in located.profile.review_due,
                 )
                 for known in self._graph.knowledge_points
             ],
@@ -632,7 +635,13 @@ class Coordinator:
         if tasked is not None:
             return _Location(point=tasked, profile=profile, completed=False)
 
-        planned = select_knowledge_point(self._graph, profile.mastery, config.mastery_threshold)
+        planned = select_knowledge_point(
+            self._graph,
+            profile.mastery,
+            config.mastery_threshold,
+            review_due=profile.review_due,
+            retention=profile.retention,
+        )
         if planned is not None:
             return _Location(point=planned, profile=profile, completed=False)
 

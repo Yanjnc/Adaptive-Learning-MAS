@@ -91,6 +91,7 @@ class MasteryOut(BaseModel):
     不再写死 0.8/3，改配置一处生效（#13 D1）。``mastery`` 为 null 表示还没
     练过、没有估计；``sample_sufficient=False`` 时它只是中性先验。
     ``rating`` 与 ``retention`` 是 ELO 算法的能力评分与记忆保持率，滑动窗口下为 null。
+    ``review_due`` 表示该知识点按遗忘曲线已到期待复习。
     """
 
     knowledge_point: KnowledgePointOut
@@ -102,6 +103,7 @@ class MasteryOut(BaseModel):
     recent_attempts: list[RecentAttemptOut]
     rating: float | None = None
     retention: float | None = None
+    review_due: bool = False
 
 
 class ProgressOut(BaseModel):
@@ -172,6 +174,7 @@ class ProgressOut(BaseModel):
                     ],
                     rating=entry.rating,
                     retention=entry.retention,
+                    review_due=entry.review_due,
                 )
                 for entry in progress.mastery
             ],
