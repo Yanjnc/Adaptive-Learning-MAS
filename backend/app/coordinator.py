@@ -9,8 +9,9 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from app import system_log
 from app.agent_traces import TraceContext, record_outcome
@@ -129,10 +130,21 @@ class _Location:
 class Coordinator:
     """协调者（agent）：调度学情分析与路径规划，维护学习循环。"""
 
-    def __init__(self, graph: KnowledgeGraph, provider: LLMProvider) -> None:
+    def __init__(
+        self,
+        graph: KnowledgeGraph,
+        provider: LLMProvider,
+        *,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
         self._graph = graph
         self._provider = provider
         self._points = {point.id: point for point in graph.knowledge_points}
+        self._clock = clock
+
+    def _now(self) -> datetime:
+        """当前时刻；离线评估可注入确定性时钟，生产默认读系统 UTC 时间。"""
+        return self._clock() if self._clock is not None else datetime.now(UTC)
 
     @property
     def provider(self) -> LLMProvider:
@@ -325,7 +337,7 @@ class Coordinator:
         if question.id != question_id:
             raise QuestionMoved(f"提交的题 {question_id} 已不是当前题 {question.id}")
         correct = question.is_correct(answer)
-        save_answer(learner_id, question, answer, correct)
+        save_answer(learner_id, question, answer, correct, answered_at=self._now())
         solution = question.solution if correct and question.solution else None
         return SubmissionResult(correct=correct, solution=solution)
 
@@ -606,7 +618,12 @@ class Coordinator:
         """诊断→规划，定位学习者：要练的知识点、学情结论、全图谱是否已掌握。"""
         records = records_for_learner(learner_id)
         config = load_config()
-        profile = analyse(records, (point.id for point in self._graph.knowledge_points), config)
+        profile = analyse(
+            records,
+            (point.id for point in self._graph.knowledge_points),
+            config,
+            now=self._now(),
+        )
 
         # 任务优先于系统规划（spec 实现决策 8）：有未完成的任务就先练它的知识点，
         # 题量做完才轮到路径规划选点。任务指向图谱里已不存在的点时当作没有任务。
