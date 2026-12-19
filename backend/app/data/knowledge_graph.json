@@ -9,14 +9,48 @@
         "explanation": "先记住 2，再往后数 3 个数：3、4、5，所以 2 + 3 = 5。"
       },
       "questions": [
-        { "id": "add-within-10-low", "stem": "5 + 2 = ?", "answer": 7, "difficulty": "low" },
-        { "id": "add-within-10-medium", "stem": "3 + 4 = ?", "answer": 7, "difficulty": "medium" },
-        { "id": "add-within-10-high", "stem": "6 + 4 = ?", "answer": 10, "difficulty": "high" }
+        {
+          "id": "add-within-10-low",
+          "stem": "5 + 2 = ?",
+          "answer": 7,
+          "difficulty": "low"
+        },
+        {
+          "id": "add-within-10-medium",
+          "stem": "3 + 4 = ?",
+          "answer": 7,
+          "difficulty": "medium"
+        },
+        {
+          "id": "add-within-10-high",
+          "stem": "6 + 4 = ?",
+          "answer": 10,
+          "difficulty": "high"
+        }
       ],
       "difficulty_bands": {
-        "low": { "terms": [2], "max_operand": 10, "max_result": 10 },
-        "medium": { "terms": [2], "max_operand": 10, "max_result": 10 },
-        "high": { "terms": [2, 3], "max_operand": 10, "max_result": 10 }
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 10,
+          "max_result": 10
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 10,
+          "max_result": 10
+        },
+        "high": {
+          "terms": [
+            2,
+            3
+          ],
+          "max_operand": 10,
+          "max_result": 10
+        }
       }
     },
     {
@@ -28,7 +62,12 @@
         "explanation": "从 6 往回数 2 个数：5、4，所以 6 - 2 = 4。"
       },
       "questions": [
-        { "id": "subtract-within-10-low", "stem": "7 - 3 = ?", "answer": 4, "difficulty": "low" },
+        {
+          "id": "subtract-within-10-low",
+          "stem": "7 - 3 = ?",
+          "answer": 4,
+          "difficulty": "low"
+        },
         {
           "id": "subtract-within-10-medium",
           "stem": "9 - 5 = ?",
@@ -43,9 +82,28 @@
         }
       ],
       "difficulty_bands": {
-        "low": { "terms": [2], "max_operand": 10, "max_result": 10 },
-        "medium": { "terms": [2], "max_operand": 10, "max_result": 10 },
-        "high": { "terms": [2, 3], "max_operand": 10, "max_result": 10 }
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 10,
+          "max_result": 10
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 10,
+          "max_result": 10
+        },
+        "high": {
+          "terms": [
+            2,
+            3
+          ],
+          "max_operand": 10,
+          "max_result": 10
+        }
       }
     },
     {
@@ -57,14 +115,47 @@
         "explanation": "把 4 分成 1 和 3，9 加 1 凑成 10，10 再加 3 等于 13。"
       },
       "questions": [
-        { "id": "make-ten-low", "stem": "9 + 5 = ?", "answer": 14, "difficulty": "low" },
-        { "id": "make-ten-medium", "stem": "8 + 6 = ?", "answer": 14, "difficulty": "medium" },
-        { "id": "make-ten-high", "stem": "7 + 5 = ?", "answer": 12, "difficulty": "high" }
+        {
+          "id": "make-ten-low",
+          "stem": "9 + 5 = ?",
+          "answer": 14,
+          "difficulty": "low"
+        },
+        {
+          "id": "make-ten-medium",
+          "stem": "8 + 6 = ?",
+          "answer": 14,
+          "difficulty": "medium"
+        },
+        {
+          "id": "make-ten-high",
+          "stem": "7 + 5 = ?",
+          "answer": 12,
+          "difficulty": "high"
+        }
       ],
       "difficulty_bands": {
-        "low": { "terms": [2], "max_operand": 9, "max_result": 18 },
-        "medium": { "terms": [2], "max_operand": 9, "max_result": 18 },
-        "high": { "terms": [2], "max_operand": 9, "max_result": 18 }
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 9,
+          "max_result": 18
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 9,
+          "max_result": 18
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 9,
+          "max_result": 18
+        }
       }
     },
     {
@@ -96,9 +187,28 @@
         }
       ],
       "difficulty_bands": {
-        "low": { "terms": [2], "max_operand": 19, "max_result": 20 },
-        "medium": { "terms": [2], "max_operand": 19, "max_result": 20 },
-        "high": { "terms": [2, 3], "max_operand": 19, "max_result": 20 }
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 19,
+          "max_result": 20
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 19,
+          "max_result": 20
+        },
+        "high": {
+          "terms": [
+            2,
+            3
+          ],
+          "max_operand": 19,
+          "max_result": 20
+        }
       }
     },
     {
@@ -110,7 +220,12 @@
         "explanation": "把 5 分成 3 和 2，7 加 3 凑成 10，再加 2 等于 12。"
       },
       "questions": [
-        { "id": "add-within-20-carry-low", "stem": "9 + 2 = ?", "answer": 11, "difficulty": "low" },
+        {
+          "id": "add-within-20-carry-low",
+          "stem": "9 + 2 = ?",
+          "answer": 11,
+          "difficulty": "low"
+        },
         {
           "id": "add-within-20-carry-medium",
           "stem": "8 + 7 = ?",
@@ -125,9 +240,27 @@
         }
       ],
       "difficulty_bands": {
-        "low": { "terms": [2], "max_operand": 19, "max_result": 20 },
-        "medium": { "terms": [2], "max_operand": 19, "max_result": 20 },
-        "high": { "terms": [2], "max_operand": 19, "max_result": 20 }
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 19,
+          "max_result": 20
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 19,
+          "max_result": 20
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 19,
+          "max_result": 20
+        }
       }
     },
     {
@@ -159,9 +292,28 @@
         }
       ],
       "difficulty_bands": {
-        "low": { "terms": [2], "max_operand": 19, "max_result": 20 },
-        "medium": { "terms": [2], "max_operand": 19, "max_result": 20 },
-        "high": { "terms": [2, 3], "max_operand": 20, "max_result": 20 }
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 19,
+          "max_result": 20
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 19,
+          "max_result": 20
+        },
+        "high": {
+          "terms": [
+            2,
+            3
+          ],
+          "max_operand": 20,
+          "max_result": 20
+        }
       }
     },
     {
@@ -193,9 +345,27 @@
         }
       ],
       "difficulty_bands": {
-        "low": { "terms": [2], "max_operand": 18, "max_result": 20 },
-        "medium": { "terms": [2], "max_operand": 18, "max_result": 20 },
-        "high": { "terms": [2], "max_operand": 18, "max_result": 20 }
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 18,
+          "max_result": 20
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 18,
+          "max_result": 20
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 18,
+          "max_result": 20
+        }
       }
     },
     {
@@ -227,9 +397,27 @@
         }
       ],
       "difficulty_bands": {
-        "low": { "terms": [2], "max_operand": 20, "max_result": 20 },
-        "medium": { "terms": [2], "max_operand": 20, "max_result": 20 },
-        "high": { "terms": [2], "max_operand": 20, "max_result": 20 }
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 20,
+          "max_result": 20
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 20,
+          "max_result": 20
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 20,
+          "max_result": 20
+        }
       }
     },
     {
@@ -261,9 +449,27 @@
         }
       ],
       "difficulty_bands": {
-        "low": { "terms": [2], "max_operand": 20, "max_result": 20 },
-        "medium": { "terms": [2], "max_operand": 20, "max_result": 20 },
-        "high": { "terms": [2], "max_operand": 20, "max_result": 20 }
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 20,
+          "max_result": 20
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 20,
+          "max_result": 20
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 20,
+          "max_result": 20
+        }
       }
     },
     {
@@ -295,23 +501,1110 @@
         }
       ],
       "difficulty_bands": {
-        "low": { "terms": [3], "max_operand": 20, "max_result": 20 },
-        "medium": { "terms": [3], "max_operand": 20, "max_result": 20 },
-        "high": { "terms": [3], "max_operand": 20, "max_result": 20 }
+        "low": {
+          "terms": [
+            3
+          ],
+          "max_operand": 20,
+          "max_result": 20
+        },
+        "medium": {
+          "terms": [
+            3
+          ],
+          "max_operand": 20,
+          "max_result": 20
+        },
+        "high": {
+          "terms": [
+            3
+          ],
+          "max_operand": 20,
+          "max_result": 20
+        }
+      }
+    },
+    {
+      "id": "round-ten-add-subtract",
+      "name": "整十数加减法",
+      "example": {
+        "id": "round-ten-add-subtract-ex",
+        "stem": "30 + 40 = ?",
+        "explanation": "3 个十加 4 个十是 7 个十，也就是 70。"
+      },
+      "questions": [
+        {
+          "id": "round-ten-add-subtract-low",
+          "stem": "20 + 30 = ?",
+          "answer": 50,
+          "difficulty": "low"
+        },
+        {
+          "id": "round-ten-add-subtract-medium",
+          "stem": "40 + 50 = ?",
+          "answer": 90,
+          "difficulty": "medium"
+        },
+        {
+          "id": "round-ten-add-subtract-high",
+          "stem": "70 - 30 = ?",
+          "answer": 40,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 90,
+          "max_result": 100
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 90,
+          "max_result": 100
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 90,
+          "max_result": 100
+        }
+      }
+    },
+    {
+      "id": "two-digit-plus-one-no-carry",
+      "name": "两位数加一位数（不进位）",
+      "example": {
+        "id": "two-digit-plus-one-no-carry-ex",
+        "stem": "23 + 4 = ?",
+        "explanation": "个位 3 + 4 = 7，十位不变，所以是 27。"
+      },
+      "questions": [
+        {
+          "id": "two-digit-plus-one-no-carry-low",
+          "stem": "21 + 5 = ?",
+          "answer": 26,
+          "difficulty": "low"
+        },
+        {
+          "id": "two-digit-plus-one-no-carry-medium",
+          "stem": "32 + 6 = ?",
+          "answer": 38,
+          "difficulty": "medium"
+        },
+        {
+          "id": "two-digit-plus-one-no-carry-high",
+          "stem": "43 + 5 = ?",
+          "answer": 48,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        }
+      }
+    },
+    {
+      "id": "two-digit-plus-one-carry",
+      "name": "两位数加一位数（进位）",
+      "example": {
+        "id": "two-digit-plus-one-carry-ex",
+        "stem": "27 + 5 = ?",
+        "explanation": "个位 7 + 5 = 12，满十进一，十位 2 加 1 得 3，所以是 32。"
+      },
+      "questions": [
+        {
+          "id": "two-digit-plus-one-carry-low",
+          "stem": "18 + 4 = ?",
+          "answer": 22,
+          "difficulty": "low"
+        },
+        {
+          "id": "two-digit-plus-one-carry-medium",
+          "stem": "26 + 7 = ?",
+          "answer": 33,
+          "difficulty": "medium"
+        },
+        {
+          "id": "two-digit-plus-one-carry-high",
+          "stem": "38 + 6 = ?",
+          "answer": 44,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        }
+      }
+    },
+    {
+      "id": "two-digit-minus-one-no-borrow",
+      "name": "两位数减一位数（不退位）",
+      "example": {
+        "id": "two-digit-minus-one-no-borrow-ex",
+        "stem": "36 - 4 = ?",
+        "explanation": "个位 6 减 4 得 2，十位不变，所以是 32。"
+      },
+      "questions": [
+        {
+          "id": "two-digit-minus-one-no-borrow-low",
+          "stem": "25 - 3 = ?",
+          "answer": 22,
+          "difficulty": "low"
+        },
+        {
+          "id": "two-digit-minus-one-no-borrow-medium",
+          "stem": "47 - 5 = ?",
+          "answer": 42,
+          "difficulty": "medium"
+        },
+        {
+          "id": "two-digit-minus-one-no-borrow-high",
+          "stem": "58 - 6 = ?",
+          "answer": 52,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        }
+      }
+    },
+    {
+      "id": "two-digit-minus-one-borrow",
+      "name": "两位数减一位数（退位）",
+      "example": {
+        "id": "two-digit-minus-one-borrow-ex",
+        "stem": "32 - 5 = ?",
+        "explanation": "个位 2 不够减 5，从十位借 1 当 10：12 - 5 = 7，十位剩 2，所以是 27。"
+      },
+      "questions": [
+        {
+          "id": "two-digit-minus-one-borrow-low",
+          "stem": "21 - 4 = ?",
+          "answer": 17,
+          "difficulty": "low"
+        },
+        {
+          "id": "two-digit-minus-one-borrow-medium",
+          "stem": "43 - 7 = ?",
+          "answer": 36,
+          "difficulty": "medium"
+        },
+        {
+          "id": "two-digit-minus-one-borrow-high",
+          "stem": "52 - 8 = ?",
+          "answer": 44,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        }
+      }
+    },
+    {
+      "id": "two-digit-add-two-digit-no-carry",
+      "name": "两位数加两位数（不进位）",
+      "example": {
+        "id": "two-digit-add-two-digit-no-carry-ex",
+        "stem": "23 + 14 = ?",
+        "explanation": "个位 3 + 4 = 7，十位 2 + 1 = 3，所以是 37。"
+      },
+      "questions": [
+        {
+          "id": "two-digit-add-two-digit-no-carry-low",
+          "stem": "21 + 13 = ?",
+          "answer": 34,
+          "difficulty": "low"
+        },
+        {
+          "id": "two-digit-add-two-digit-no-carry-medium",
+          "stem": "32 + 25 = ?",
+          "answer": 57,
+          "difficulty": "medium"
+        },
+        {
+          "id": "two-digit-add-two-digit-no-carry-high",
+          "stem": "41 + 36 = ?",
+          "answer": 77,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        }
+      }
+    },
+    {
+      "id": "two-digit-add-two-digit-carry",
+      "name": "两位数加两位数（进位）",
+      "example": {
+        "id": "two-digit-add-two-digit-carry-ex",
+        "stem": "28 + 15 = ?",
+        "explanation": "个位 8 + 5 = 13，满十进一；十位 2 + 1 + 1 = 4，所以是 43。"
+      },
+      "questions": [
+        {
+          "id": "two-digit-add-two-digit-carry-low",
+          "stem": "19 + 13 = ?",
+          "answer": 32,
+          "difficulty": "low"
+        },
+        {
+          "id": "two-digit-add-two-digit-carry-medium",
+          "stem": "27 + 16 = ?",
+          "answer": 43,
+          "difficulty": "medium"
+        },
+        {
+          "id": "two-digit-add-two-digit-carry-high",
+          "stem": "38 + 27 = ?",
+          "answer": 65,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        }
+      }
+    },
+    {
+      "id": "two-digit-sub-two-digit-no-borrow",
+      "name": "两位数减两位数（不退位）",
+      "example": {
+        "id": "two-digit-sub-two-digit-no-borrow-ex",
+        "stem": "47 - 23 = ?",
+        "explanation": "个位 7 减 3 得 4，十位 4 减 2 得 2，所以是 24。"
+      },
+      "questions": [
+        {
+          "id": "two-digit-sub-two-digit-no-borrow-low",
+          "stem": "36 - 12 = ?",
+          "answer": 24,
+          "difficulty": "low"
+        },
+        {
+          "id": "two-digit-sub-two-digit-no-borrow-medium",
+          "stem": "58 - 35 = ?",
+          "answer": 23,
+          "difficulty": "medium"
+        },
+        {
+          "id": "two-digit-sub-two-digit-no-borrow-high",
+          "stem": "79 - 46 = ?",
+          "answer": 33,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        }
+      }
+    },
+    {
+      "id": "two-digit-sub-two-digit-borrow",
+      "name": "两位数减两位数（退位）",
+      "example": {
+        "id": "two-digit-sub-two-digit-borrow-ex",
+        "stem": "52 - 27 = ?",
+        "explanation": "个位 2 不够减 7，从十位借 1 当 10：12 - 7 = 5；十位 5 借走 1 剩 4，4 - 2 = 2，所以是 25。"
+      },
+      "questions": [
+        {
+          "id": "two-digit-sub-two-digit-borrow-low",
+          "stem": "41 - 16 = ?",
+          "answer": 25,
+          "difficulty": "low"
+        },
+        {
+          "id": "two-digit-sub-two-digit-borrow-medium",
+          "stem": "63 - 28 = ?",
+          "answer": 35,
+          "difficulty": "medium"
+        },
+        {
+          "id": "two-digit-sub-two-digit-borrow-high",
+          "stem": "72 - 39 = ?",
+          "answer": 33,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        }
+      }
+    },
+    {
+      "id": "add-subtract-within-100",
+      "name": "100以内加减混合",
+      "example": {
+        "id": "add-subtract-within-100-ex",
+        "stem": "35 + 28 - 16 = ?",
+        "explanation": "先算 35 + 28 = 63，再算 63 - 16 = 47。"
+      },
+      "questions": [
+        {
+          "id": "add-subtract-within-100-low",
+          "stem": "24 + 15 - 12 = ?",
+          "answer": 27,
+          "difficulty": "low"
+        },
+        {
+          "id": "add-subtract-within-100-medium",
+          "stem": "36 + 27 - 18 = ?",
+          "answer": 45,
+          "difficulty": "medium"
+        },
+        {
+          "id": "add-subtract-within-100-high",
+          "stem": "45 + 38 - 29 = ?",
+          "answer": 54,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            3
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "medium": {
+          "terms": [
+            3
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "high": {
+          "terms": [
+            3
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        }
+      }
+    },
+    {
+      "id": "solve-unknown-within-100",
+      "name": "100以内求未知数",
+      "example": {
+        "id": "solve-unknown-within-100-ex",
+        "stem": "48 + ? = 73",
+        "explanation": "想 73 - 48 = 25，所以空格里填 25。"
+      },
+      "questions": [
+        {
+          "id": "solve-unknown-within-100-low",
+          "stem": "36 + ? = 52",
+          "answer": 16,
+          "difficulty": "low"
+        },
+        {
+          "id": "solve-unknown-within-100-medium",
+          "stem": "? + 29 = 65",
+          "answer": 36,
+          "difficulty": "medium"
+        },
+        {
+          "id": "solve-unknown-within-100-high",
+          "stem": "? + 47 = 91",
+          "answer": 44,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 99,
+          "max_result": 100
+        }
+      }
+    },
+    {
+      "id": "multiplication-basic",
+      "name": "2~6的乘法口诀",
+      "example": {
+        "id": "multiplication-basic-ex",
+        "stem": "3 × 4 = ?",
+        "explanation": "三四十二，所以 3 × 4 = 12。"
+      },
+      "questions": [
+        {
+          "id": "multiplication-basic-low",
+          "stem": "2 × 3 = ?",
+          "answer": 6,
+          "difficulty": "low"
+        },
+        {
+          "id": "multiplication-basic-medium",
+          "stem": "4 × 5 = ?",
+          "answer": 20,
+          "difficulty": "medium"
+        },
+        {
+          "id": "multiplication-basic-high",
+          "stem": "6 × 6 = ?",
+          "answer": 36,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 6,
+          "max_result": 36
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 6,
+          "max_result": 36
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 6,
+          "max_result": 36
+        }
+      }
+    },
+    {
+      "id": "multiplication-7-9",
+      "name": "7~9的乘法口诀",
+      "example": {
+        "id": "multiplication-7-9-ex",
+        "stem": "7 × 8 = ?",
+        "explanation": "七八五十六，所以 7 × 8 = 56。"
+      },
+      "questions": [
+        {
+          "id": "multiplication-7-9-low",
+          "stem": "7 × 7 = ?",
+          "answer": 49,
+          "difficulty": "low"
+        },
+        {
+          "id": "multiplication-7-9-medium",
+          "stem": "8 × 6 = ?",
+          "answer": 48,
+          "difficulty": "medium"
+        },
+        {
+          "id": "multiplication-7-9-high",
+          "stem": "9 × 9 = ?",
+          "answer": 81,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 9,
+          "max_result": 81
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 9,
+          "max_result": 81
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 9,
+          "max_result": 81
+        }
+      }
+    },
+    {
+      "id": "solve-unknown-factor",
+      "name": "求未知因数（表内乘法）",
+      "example": {
+        "id": "solve-unknown-factor-ex",
+        "stem": "6 × ? = 42",
+        "explanation": "想 42 ÷ 6 = 7，所以空格里填 7。"
+      },
+      "questions": [
+        {
+          "id": "solve-unknown-factor-low",
+          "stem": "3 × ? = 12",
+          "answer": 4,
+          "difficulty": "low"
+        },
+        {
+          "id": "solve-unknown-factor-medium",
+          "stem": "? × 8 = 48",
+          "answer": 6,
+          "difficulty": "medium"
+        },
+        {
+          "id": "solve-unknown-factor-high",
+          "stem": "7 × ? = 63",
+          "answer": 9,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 9,
+          "max_result": 81
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 9,
+          "max_result": 81
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 9,
+          "max_result": 81
+        }
+      }
+    },
+    {
+      "id": "division-basic",
+      "name": "表内除法（用乘法口诀求商）",
+      "example": {
+        "id": "division-basic-ex",
+        "stem": "12 ÷ 3 = ?",
+        "explanation": "想 3 × 4 = 12，所以 12 ÷ 3 = 4。"
+      },
+      "questions": [
+        {
+          "id": "division-basic-low",
+          "stem": "8 ÷ 2 = ?",
+          "answer": 4,
+          "difficulty": "low"
+        },
+        {
+          "id": "division-basic-medium",
+          "stem": "15 ÷ 5 = ?",
+          "answer": 3,
+          "difficulty": "medium"
+        },
+        {
+          "id": "division-basic-high",
+          "stem": "36 ÷ 6 = ?",
+          "answer": 6,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 81,
+          "max_result": 81
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 81,
+          "max_result": 81
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 81,
+          "max_result": 81
+        }
+      }
+    },
+    {
+      "id": "solve-unknown-dividend",
+      "name": "求被除数（表内除法）",
+      "example": {
+        "id": "solve-unknown-dividend-ex",
+        "stem": "? ÷ 7 = 4",
+        "explanation": "想 7 × 4 = 28，所以被除数是 28。"
+      },
+      "questions": [
+        {
+          "id": "solve-unknown-dividend-low",
+          "stem": "? ÷ 3 = 4",
+          "answer": 12,
+          "difficulty": "low"
+        },
+        {
+          "id": "solve-unknown-dividend-medium",
+          "stem": "? ÷ 6 = 5",
+          "answer": 30,
+          "difficulty": "medium"
+        },
+        {
+          "id": "solve-unknown-dividend-high",
+          "stem": "? ÷ 8 = 7",
+          "answer": 56,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 81,
+          "max_result": 81
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 81,
+          "max_result": 81
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 81,
+          "max_result": 81
+        }
+      }
+    },
+    {
+      "id": "solve-unknown-divisor",
+      "name": "求除数（表内除法）",
+      "example": {
+        "id": "solve-unknown-divisor-ex",
+        "stem": "24 ÷ ? = 6",
+        "explanation": "想 24 ÷ 6 = 4，所以除数是 4。"
+      },
+      "questions": [
+        {
+          "id": "solve-unknown-divisor-low",
+          "stem": "12 ÷ ? = 3",
+          "answer": 4,
+          "difficulty": "low"
+        },
+        {
+          "id": "solve-unknown-divisor-medium",
+          "stem": "30 ÷ ? = 5",
+          "answer": 6,
+          "difficulty": "medium"
+        },
+        {
+          "id": "solve-unknown-divisor-high",
+          "stem": "56 ÷ ? = 7",
+          "answer": 8,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            2
+          ],
+          "max_operand": 81,
+          "max_result": 81
+        },
+        "medium": {
+          "terms": [
+            2
+          ],
+          "max_operand": 81,
+          "max_result": 81
+        },
+        "high": {
+          "terms": [
+            2
+          ],
+          "max_operand": 81,
+          "max_result": 81
+        }
+      }
+    },
+    {
+      "id": "mixed-multiply-divide",
+      "name": "表内乘除混合",
+      "example": {
+        "id": "mixed-multiply-divide-ex",
+        "stem": "4 × 6 ÷ 8 = ?",
+        "explanation": "先算 4 × 6 = 24，再算 24 ÷ 8 = 3。"
+      },
+      "questions": [
+        {
+          "id": "mixed-multiply-divide-low",
+          "stem": "2 × 6 ÷ 3 = ?",
+          "answer": 4,
+          "difficulty": "low"
+        },
+        {
+          "id": "mixed-multiply-divide-medium",
+          "stem": "3 × 8 ÷ 6 = ?",
+          "answer": 4,
+          "difficulty": "medium"
+        },
+        {
+          "id": "mixed-multiply-divide-high",
+          "stem": "6 × 6 ÷ 9 = ?",
+          "answer": 4,
+          "difficulty": "high"
+        }
+      ],
+      "difficulty_bands": {
+        "low": {
+          "terms": [
+            3
+          ],
+          "max_operand": 9,
+          "max_result": 81
+        },
+        "medium": {
+          "terms": [
+            3
+          ],
+          "max_operand": 9,
+          "max_result": 81
+        },
+        "high": {
+          "terms": [
+            3
+          ],
+          "max_operand": 9,
+          "max_result": 81
+        }
       }
     }
   ],
   "edges": [
-    { "source": "add-within-10", "target": "subtract-within-10" },
-    { "source": "add-within-10", "target": "make-ten" },
-    { "source": "add-within-10", "target": "add-within-20-no-carry" },
-    { "source": "subtract-within-10", "target": "subtract-within-20-no-borrow" },
-    { "source": "make-ten", "target": "add-within-20-carry" },
-    { "source": "make-ten", "target": "subtract-within-20-borrow" },
-    { "source": "subtract-within-10", "target": "subtract-within-20-borrow" },
-    { "source": "add-within-20-carry", "target": "add-subtract-relation" },
-    { "source": "subtract-within-20-borrow", "target": "add-subtract-relation" },
-    { "source": "add-subtract-relation", "target": "solve-unknown-addend" },
-    { "source": "add-subtract-relation", "target": "mixed-within-20" }
+    {
+      "source": "add-within-10",
+      "target": "subtract-within-10"
+    },
+    {
+      "source": "add-within-10",
+      "target": "make-ten"
+    },
+    {
+      "source": "add-within-10",
+      "target": "add-within-20-no-carry"
+    },
+    {
+      "source": "subtract-within-10",
+      "target": "subtract-within-20-no-borrow"
+    },
+    {
+      "source": "make-ten",
+      "target": "add-within-20-carry"
+    },
+    {
+      "source": "make-ten",
+      "target": "subtract-within-20-borrow"
+    },
+    {
+      "source": "subtract-within-10",
+      "target": "subtract-within-20-borrow"
+    },
+    {
+      "source": "add-within-20-carry",
+      "target": "add-subtract-relation"
+    },
+    {
+      "source": "subtract-within-20-borrow",
+      "target": "add-subtract-relation"
+    },
+    {
+      "source": "add-subtract-relation",
+      "target": "solve-unknown-addend"
+    },
+    {
+      "source": "add-subtract-relation",
+      "target": "mixed-within-20"
+    },
+    {
+      "source": "mixed-within-20",
+      "target": "round-ten-add-subtract"
+    },
+    {
+      "source": "add-within-20-no-carry",
+      "target": "round-ten-add-subtract"
+    },
+    {
+      "source": "round-ten-add-subtract",
+      "target": "two-digit-plus-one-no-carry"
+    },
+    {
+      "source": "two-digit-plus-one-no-carry",
+      "target": "two-digit-plus-one-carry"
+    },
+    {
+      "source": "round-ten-add-subtract",
+      "target": "two-digit-minus-one-no-borrow"
+    },
+    {
+      "source": "subtract-within-20-no-borrow",
+      "target": "two-digit-minus-one-no-borrow"
+    },
+    {
+      "source": "two-digit-minus-one-no-borrow",
+      "target": "two-digit-minus-one-borrow"
+    },
+    {
+      "source": "subtract-within-20-borrow",
+      "target": "two-digit-minus-one-borrow"
+    },
+    {
+      "source": "two-digit-plus-one-no-carry",
+      "target": "two-digit-add-two-digit-no-carry"
+    },
+    {
+      "source": "two-digit-plus-one-carry",
+      "target": "two-digit-add-two-digit-carry"
+    },
+    {
+      "source": "two-digit-add-two-digit-no-carry",
+      "target": "two-digit-add-two-digit-carry"
+    },
+    {
+      "source": "two-digit-minus-one-no-borrow",
+      "target": "two-digit-sub-two-digit-no-borrow"
+    },
+    {
+      "source": "two-digit-minus-one-borrow",
+      "target": "two-digit-sub-two-digit-borrow"
+    },
+    {
+      "source": "two-digit-sub-two-digit-no-borrow",
+      "target": "two-digit-sub-two-digit-borrow"
+    },
+    {
+      "source": "two-digit-add-two-digit-carry",
+      "target": "add-subtract-within-100"
+    },
+    {
+      "source": "two-digit-sub-two-digit-borrow",
+      "target": "add-subtract-within-100"
+    },
+    {
+      "source": "add-subtract-within-100",
+      "target": "solve-unknown-within-100"
+    },
+    {
+      "source": "add-subtract-within-100",
+      "target": "multiplication-basic"
+    },
+    {
+      "source": "multiplication-basic",
+      "target": "multiplication-7-9"
+    },
+    {
+      "source": "multiplication-7-9",
+      "target": "solve-unknown-factor"
+    },
+    {
+      "source": "multiplication-basic",
+      "target": "division-basic"
+    },
+    {
+      "source": "multiplication-7-9",
+      "target": "division-basic"
+    },
+    {
+      "source": "division-basic",
+      "target": "solve-unknown-dividend"
+    },
+    {
+      "source": "division-basic",
+      "target": "solve-unknown-divisor"
+    },
+    {
+      "source": "division-basic",
+      "target": "mixed-multiply-divide"
+    }
   ]
 }
