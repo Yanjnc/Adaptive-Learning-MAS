@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from app.config import load_config
+from app.config import MasteryAlgorithm, load_config
 from app.content import load_knowledge_graph
 from app.evaluation_cli import main
 from app.models import AnswerRecord, Difficulty, KnowledgePoint
@@ -92,7 +92,9 @@ def test_batch_evaluation_drives_real_learning_loop_and_builds_report(tmp_path: 
     assert report.config.evaluation == config
     assert report.config.question_provider == "offline"
     assert report.config.student_provider == "offline"
-    assert report.config.app_config == load_config()
+    app_config = load_config()
+    assert app_config.mastery_algorithm is MasteryAlgorithm.ELO
+    assert report.config.app_config == app_config
     assert "question_gen" in provider.agents
     assert "simulated_student" in provider.agents
     assert provider.agents.count("simulated_student") == config.students * config.rounds
@@ -107,8 +109,17 @@ def test_batch_evaluation_drives_real_learning_loop_and_builds_report(tmp_path: 
         assert student.metrics.rounds_to_completion == 30
         assert student.metrics.path == ADAPTIVE_PATH
         assert student.metrics.prerequisite_violations == 0
-        assert student.metrics.final_mean_mastery == pytest.approx(1.0)
-        assert student.metrics.mastery_gain == pytest.approx(0.5)
+        assert all(
+            value >= app_config.mastery_threshold
+            for value in student.metrics.final_mastery.values()
+        )
+        assert app_config.mastery_threshold <= student.metrics.final_mean_mastery < 1.0
+        assert student.metrics.mastery_gain == pytest.approx(
+            student.metrics.final_mean_mastery - app_config.neutral_prior_mastery
+        )
+        assert student.metrics.mastery_curve[-1].mean_mastery == pytest.approx(
+            student.metrics.final_mean_mastery
+        )
         assert student.records[0].knowledge_point == "add-within-10"
         assert student.records[-1].knowledge_point == "mixed-within-20"
 
@@ -116,7 +127,7 @@ def test_batch_evaluation_drives_real_learning_loop_and_builds_report(tmp_path: 
     assert report.metrics.total_answers == 60
     assert report.metrics.accuracy == 1.0
     assert report.metrics.mastery.completion_rate == 1.0
-    assert report.metrics.mastery.mean_final_mastery == pytest.approx(1.0)
+    assert app_config.mastery_threshold <= report.metrics.mastery.mean_final_mastery < 1.0
     assert report.metrics.mastery.mean_rounds_to_completion == 30.0
     assert report.metrics.path_planning.prerequisite_violation_rate == 0.0
     assert report.metrics.path_planning.mean_points_visited == 10.0
@@ -127,6 +138,18 @@ def test_batch_evaluation_drives_real_learning_loop_and_builds_report(tmp_path: 
     assert "## 汇总指标" in markdown
     assert "add-within-10" in markdown
     assert "mixed-within-20" in markdown
+    assert "| 掌握度算法 | elo |" in markdown
+    assert f"| ELO 步长 K | {app_config.elo_k_factor} |" in markdown
+    assert f"| ELO 尺度 | {app_config.elo_rating_scale} |" in markdown
+    assert f"| ELO 初始评分 | {app_config.elo_initial_rating} |" in markdown
+    assert f"| ELO 参考评分 | {app_config.elo_reference_rating} |" in markdown
+    assert (
+        "| ELO 难度评分（低/中/高） | "
+        f"{app_config.elo_difficulty_low} / {app_config.elo_difficulty_medium} / "
+        f"{app_config.elo_difficulty_high} |"
+    ) in markdown
+    assert f"| 遗忘曲线半衰期（天） | {app_config.elo_half_life_days} |" in markdown
+    assert "掌握度滑动窗口" not in markdown
 
 
 def test_error_pattern_changes_learning_outcomes(tmp_path: Path) -> None:
@@ -238,6 +261,51 @@ def test_report_is_reproducible_with_fixed_seed(tmp_path: Path) -> None:
 
     assert first.model_dump(mode="json") == second.model_dump(mode="json")
     assert render_markdown(first) == render_markdown(second)
+
+
+def test_markdown_shows_sliding_window_config_when_selected(tmp_path: Path) -> None:
+    """Markdown 运行配置按所选算法展示：滑动窗口模式写窗口大小，不写 ELO 参数。"""
+    report = run_batch_evaluation(
+        EvaluationConfig(
+            students=1,
+            level=1.0,
+            error_pattern=ErrorPattern.NONE,
+            rounds=3,
+            seed=7,
+        ),
+        question_provider=OfflineProvider(),
+        database_path=tmp_path / "sliding.sqlite3",
+    )
+    sliding_config = load_config().model_copy(
+        update={"mastery_algorithm": MasteryAlgorithm.SLIDING_WINDOW}
+    )
+    sliding_report = report.model_copy(
+        update={"config": report.config.model_copy(update={"app_config": sliding_config})}
+    )
+
+    markdown = render_markdown(sliding_report)
+
+    assert "| 掌握度算法 | sliding_window |" in markdown
+    assert f"| 掌握度滑动窗口 | {sliding_config.mastery_window_size} |" in markdown
+    assert "ELO 步长 K" not in markdown
+    assert "遗忘曲线半衰期" not in markdown
+
+
+def test_summarize_student_ignores_raw_timestamps() -> None:
+    """掌握度指标只取决于轮次顺序，与记录原始时间戳或系统墙钟无关。"""
+    graph = load_knowledge_graph()
+    config = load_config()
+    student_config = SimulatedStudentConfig(level=1.0, error_pattern=ErrorPattern.NONE, seed=1)
+    first_records = [_record("add-within-10", Difficulty.MEDIUM, True, index) for index in range(3)]
+    second_records = [
+        record.model_copy(update={"answered_at": "2035-06-01T12:00:00+00:00"})
+        for record in first_records
+    ]
+
+    first = summarize_student(graph, config, student_config, first_records)
+    second = summarize_student(graph, config, student_config, second_records)
+
+    assert first == second
 
 
 def test_summarize_student_counts_prerequisite_violations() -> None:

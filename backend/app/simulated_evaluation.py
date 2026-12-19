@@ -11,11 +11,12 @@ import os
 import tempfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from app.config import AppConfig, load_config
+from app.config import AppConfig, MasteryAlgorithm, load_config
 from app.content import load_knowledge_graph
 from app.coordinator import Coordinator
 from app.db import ensure_schema
@@ -27,6 +28,12 @@ from app.records import records_for_learner
 from app.simulated_student import ErrorPattern, SimulatedStudent, SimulatedStudentConfig
 
 SCHEMA_VERSION = 1
+EVALUATION_EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
+"""离线评估的固定起点：答题记录时间戳按轮次从此刻起算，不读系统时钟。"""
+
+EVALUATION_ROUND_INTERVAL = timedelta(minutes=1)
+"""相邻两轮之间的固定间隔：遗忘曲线衰减因此只取决于轮次，固定种子下可复现。"""
+
 _DIFFICULTY_SCORE: dict[Difficulty, float] = {
     Difficulty.LOW: 0.0,
     Difficulty.MEDIUM: 0.5,
@@ -141,6 +148,20 @@ class EvaluationReport(BaseModel):
     metrics: BatchMetrics
 
 
+class _EvaluationClock:
+    """离线评估用的确定性时钟：从固定起点按固定间隔推进，不读系统墙钟。"""
+
+    def __init__(self, start: datetime, interval: timedelta) -> None:
+        self._current = start
+        self._interval = interval
+
+    def __call__(self) -> datetime:
+        return self._current
+
+    def advance(self) -> None:
+        self._current += self._interval
+
+
 def summarize_student(
     graph: KnowledgeGraph,
     app_config: AppConfig,
@@ -150,14 +171,27 @@ def summarize_student(
     """由逐轮答题记录复算单个模拟学生的全部指标（纯函数）。
 
     - 掌握度收敛：对每个前缀重跑 ``analyse``，取全图掌握度均值与达标点数；
+      记录时间戳按轮次归一到固定起点（不读原始作答时间与系统时钟），
+      因此 ELO 遗忘衰减只取决于轮次，指标可由报告记录与配置复算；
     - 路径规划：首次练习知识点顺序，以及作答时先修尚未达标的次数；
     - 难度贴合度：难度分值低=0/中=0.5/高=1，``1 - 平均|分值 - 学生水平|``。
     """
     point_ids = [point.id for point in graph.knowledge_points]
     total_points = len(point_ids)
-    profiles: list[MasteryProfile] = [analyse([], point_ids, app_config)]
-    for length in range(1, len(records) + 1):
-        profiles.append(analyse(records[:length], point_ids, app_config))
+    normalized = [
+        record.model_copy(
+            update={
+                "answered_at": (EVALUATION_EPOCH + index * EVALUATION_ROUND_INTERVAL).isoformat()
+            }
+        )
+        for index, record in enumerate(records)
+    ]
+    profiles: list[MasteryProfile] = [analyse([], point_ids, app_config, now=EVALUATION_EPOCH)]
+    for length in range(1, len(normalized) + 1):
+        moment = EVALUATION_EPOCH + length * EVALUATION_ROUND_INTERVAL
+        profiles.append(analyse(normalized[:length], point_ids, app_config, now=moment))
+
+    records = normalized
 
     mastery_curve = [
         MasteryPoint(
@@ -264,7 +298,6 @@ def run_batch_evaluation(
         app_config = load_config()
         loaded_graph = graph if graph is not None else load_knowledge_graph()
         ensure_schema()
-        coordinator = Coordinator(loaded_graph, question_provider)
         students: list[StudentReport] = []
         for index in range(config.students):
             learner_id = f"sim-eval-{config.seed}-{index}"
@@ -274,10 +307,13 @@ def run_batch_evaluation(
                 seed=config.seed + index,
             )
             student = SimulatedStudent(resolved_student_provider, student_config)
+            clock = _EvaluationClock(EVALUATION_EPOCH, EVALUATION_ROUND_INTERVAL)
+            coordinator = Coordinator(loaded_graph, question_provider, clock=clock)
             for round_index in range(config.rounds):
                 question = coordinator.current_question(learner_id)
                 answer = student.answer(question, round_index)
                 coordinator.submit_answer(learner_id, question.id, answer)
+                clock.advance()
             records = records_for_learner(learner_id)
             metrics = summarize_student(loaded_graph, app_config, student_config, records)
             round_records = [
@@ -335,33 +371,57 @@ def render_markdown(report: EvaluationReport) -> str:
         f"| 出题 provider | {report.config.question_provider} |",
         f"| 模拟学生 provider | {report.config.student_provider} |",
         f"| 掌握度阈值 | {app_config.mastery_threshold} |",
-        f"| 掌握度滑动窗口 | {app_config.mastery_window_size} |",
-        f"| 中性先验掌握度 | {app_config.neutral_prior_mastery} |",
-        f"| 连对升档阈值 | {app_config.correct_streak_to_raise_difficulty} |",
-        f"| 答错降档阈值 | {app_config.wrong_streak_to_lower_difficulty} |",
-        "",
-        "## 汇总指标",
-        "",
-        "| 指标 | 数值 |",
-        "| --- | --- |",
-        f"| 模拟学生数量 | {metrics.total_students} |",
-        f"| 总答题数 | {metrics.total_answers} |",
-        f"| 总体正确率 | {_format_number(metrics.accuracy)} |",
-        f"| 平均最终掌握度 | {_format_number(metrics.mastery.mean_final_mastery)} |",
-        f"| 平均掌握率 | {_format_number(metrics.mastery.mean_mastered_rate)} |",
-        f"| 完成率 | {_format_number(metrics.mastery.completion_rate)} |",
-        f"| 平均完成轮次 | {_format_optional(metrics.mastery.mean_rounds_to_completion)} |",
-        f"| 平均掌握度增益 | {_format_number(metrics.mastery.mean_mastery_gain)} |",
-        f"| 平均路径覆盖知识点数 | {_format_number(metrics.path_planning.mean_points_visited)} |",
-        "| 前置知识点违规率 | "
-        f"{_format_number(metrics.path_planning.prerequisite_violation_rate)} |",
-        f"| 难度贴合度 | {_format_number(metrics.difficulty_fit.mean_fit_score)} |",
-        "",
-        "## 难度档分布",
-        "",
-        "| 难度档 | 作答数 | 正确率 |",
-        "| --- | --- | --- |",
+        f"| 掌握度算法 | {app_config.mastery_algorithm.value} |",
     ]
+    if app_config.mastery_algorithm is MasteryAlgorithm.ELO:
+        lines.extend(
+            [
+                f"| ELO 步长 K | {app_config.elo_k_factor} |",
+                f"| ELO 尺度 | {app_config.elo_rating_scale} |",
+                f"| ELO 初始评分 | {app_config.elo_initial_rating} |",
+                f"| ELO 参考评分 | {app_config.elo_reference_rating} |",
+                "| ELO 难度评分（低/中/高） | "
+                f"{app_config.elo_difficulty_low} / {app_config.elo_difficulty_medium} / "
+                f"{app_config.elo_difficulty_high} |",
+                f"| 遗忘曲线半衰期（天） | {app_config.elo_half_life_days} |",
+            ]
+        )
+    else:
+        lines.append(f"| 掌握度滑动窗口 | {app_config.mastery_window_size} |")
+    lines.extend(
+        [
+            f"| 中性先验掌握度 | {app_config.neutral_prior_mastery} |",
+            f"| 连对升档阈值 | {app_config.correct_streak_to_raise_difficulty} |",
+            f"| 答错降档阈值 | {app_config.wrong_streak_to_lower_difficulty} |",
+            "",
+            "## 汇总指标",
+        ]
+    )
+    lines.extend(
+        [
+            "",
+            "| 指标 | 数值 |",
+            "| --- | --- |",
+            f"| 模拟学生数量 | {metrics.total_students} |",
+            f"| 总答题数 | {metrics.total_answers} |",
+            f"| 总体正确率 | {_format_number(metrics.accuracy)} |",
+            f"| 平均最终掌握度 | {_format_number(metrics.mastery.mean_final_mastery)} |",
+            f"| 平均掌握率 | {_format_number(metrics.mastery.mean_mastered_rate)} |",
+            f"| 完成率 | {_format_number(metrics.mastery.completion_rate)} |",
+            f"| 平均完成轮次 | {_format_optional(metrics.mastery.mean_rounds_to_completion)} |",
+            f"| 平均掌握度增益 | {_format_number(metrics.mastery.mean_mastery_gain)} |",
+            "| 平均路径覆盖知识点数 | "
+            f"{_format_number(metrics.path_planning.mean_points_visited)} |",
+            "| 前置知识点违规率 | "
+            f"{_format_number(metrics.path_planning.prerequisite_violation_rate)} |",
+            f"| 难度贴合度 | {_format_number(metrics.difficulty_fit.mean_fit_score)} |",
+            "",
+            "## 难度档分布",
+            "",
+            "| 难度档 | 作答数 | 正确率 |",
+            "| --- | --- | --- |",
+        ]
+    )
     for difficulty in Difficulty:
         accuracy = metrics.difficulty_fit.accuracy_by_difficulty.get(difficulty.value)
         lines.append(
