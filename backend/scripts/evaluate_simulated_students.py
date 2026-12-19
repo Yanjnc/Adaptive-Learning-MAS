@@ -7,6 +7,14 @@
 
 默认使用离线 fake provider，不访问真实 DeepSeek API；需要真实模型时显式传
 ``--provider deepseek`` 并设置 ``DEEPSEEK_API_KEY``。
+
+掌握度算法对比（同一配置并行运行 elo 与 sliding_window）：
+    python scripts/evaluate_simulated_students.py \
+        --students 3 --level 0.8 --error-pattern random --rounds 30 --seed 42 \
+        --algorithm compare --output-dir simulated-eval-report
+
+对比报告写入 ``simulated_eval_comparison.json`` 与 ``simulated_eval_comparison.md``；
+``--algorithm elo`` / ``--algorithm sliding_window`` 可单独运行一种算法。
 """
 
 from __future__ import annotations

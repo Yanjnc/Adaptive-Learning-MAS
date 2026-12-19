@@ -266,6 +266,28 @@ SQLite 十张表（`backend/app/db.py`）：
 
 内容骨架是人工整理的 10 个**知识点** / 11 条先修边 / 每点三档参考题与例题：`backend/app/data/knowledge_graph.json`。
 
+## 离线模拟学生评估与掌握度算法对比
+
+离线脚本驱动真实学习循环（诊断→规划→练习→判分），用可注入 provider 扮演**模拟学生**，
+默认走离线 fake provider、不访问真实 API；固定随机种子与确定性时钟下报告可复现：
+
+```bash
+cd backend
+# 单算法报告：输出 simulated_eval_report.json / simulated_eval_report.md
+./.venv/Scripts/python.exe scripts/evaluate_simulated_students.py \
+    --students 3 --level 0.8 --error-pattern random --rounds 30 --seed 42 \
+    --output-dir simulated-eval-report
+# 并行对比滑动窗口与 ELO + 遗忘曲线：输出 simulated_eval_comparison.json / .md
+./.venv/Scripts/python.exe scripts/evaluate_simulated_students.py \
+    --students 3 --level 0.8 --error-pattern random --rounds 30 --seed 42 \
+    --algorithm compare --output-dir simulated-eval-report
+```
+
+- `--algorithm elo | sliding_window | compare`：指定单算法或并行对比；缺省沿用集中配置。
+- 对比报告在同一批模拟学生（相同数量、水平、错误模式、轮次与种子）上分别运行两种算法，
+  每次运行使用独立 SQLite 与新建 provider；包含运行配置、算法参数、汇总指标对比
+  （差值 = `elo - sliding_window`）与各模拟学生对比，指标可由逐轮记录复算。
+
 ## 测试与质量门
 
 ```bash

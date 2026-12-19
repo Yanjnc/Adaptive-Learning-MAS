@@ -15,10 +15,13 @@ from app.models import AnswerRecord, Difficulty, KnowledgePoint
 from app.providers import LLMProvider, LLMRequest
 from app.providers.offline import OfflineProvider
 from app.simulated_evaluation import (
+    ComparisonReport,
     EvaluationConfig,
     EvaluationReport,
+    render_comparison_markdown,
     render_markdown,
     run_batch_evaluation,
+    run_comparison_evaluation,
     summarize_student,
 )
 from app.simulated_student import ErrorPattern, SimulatedStudentConfig
@@ -353,3 +356,222 @@ def test_cli_main_writes_json_and_markdown_offline(tmp_path: Path) -> None:
     assert payload["config"]["evaluation"]["error_pattern"] == "none"
     assert payload["metrics"]["accuracy"] == 1.0
     assert "# 模拟学生评估报告" in markdown_path.read_text(encoding="utf-8")
+
+
+def test_run_batch_evaluation_switches_mastery_algorithm(tmp_path: Path) -> None:
+    """同一配置可按参数切换算法：报告配置与 Markdown 反映所选算法，运行后恢复默认配置。"""
+    config = EvaluationConfig(
+        students=1,
+        level=1.0,
+        error_pattern=ErrorPattern.NONE,
+        rounds=30,
+        seed=42,
+    )
+
+    elo = run_batch_evaluation(
+        config,
+        question_provider=OfflineProvider(),
+        database_path=tmp_path / "elo.sqlite3",
+        algorithm=MasteryAlgorithm.ELO,
+    )
+    sliding = run_batch_evaluation(
+        config,
+        question_provider=OfflineProvider(),
+        database_path=tmp_path / "sliding.sqlite3",
+        algorithm=MasteryAlgorithm.SLIDING_WINDOW,
+    )
+
+    assert elo.config.app_config.mastery_algorithm is MasteryAlgorithm.ELO
+    assert sliding.config.app_config.mastery_algorithm is MasteryAlgorithm.SLIDING_WINDOW
+    assert load_config().mastery_algorithm is MasteryAlgorithm.ELO
+    assert "| 掌握度算法 | sliding_window |" in render_markdown(sliding)
+    assert (
+        f"| 掌握度滑动窗口 | {sliding.config.app_config.mastery_window_size} |"
+        in render_markdown(sliding)
+    )
+    assert "ELO 步长 K" not in render_markdown(sliding)
+    assert sliding.metrics.mastery.mean_final_mastery == 1.0
+    assert elo.metrics.mastery.mean_final_mastery < 1.0
+
+
+def test_comparison_report_runs_both_algorithms_on_same_students(tmp_path: Path) -> None:
+    """对比报告在同一批模拟学生上并行运行两种算法，并给出配置与指标差值。"""
+    config = EvaluationConfig(
+        students=2,
+        level=0.5,
+        error_pattern=ErrorPattern.RANDOM,
+        rounds=12,
+        seed=123,
+    )
+
+    report = run_comparison_evaluation(
+        config,
+        question_provider_factory=OfflineProvider,
+        database_path=tmp_path / "comparison.sqlite3",
+    )
+
+    assert isinstance(report, ComparisonReport)
+    assert report.evaluation == config
+    assert report.question_provider == "offline"
+    assert report.student_provider == "offline"
+    assert set(report.reports) == {"elo", "sliding_window"}
+    assert set(report.configs) == {"elo", "sliding_window"}
+    elo_config = report.configs["elo"]
+    sliding_config = report.configs["sliding_window"]
+    assert elo_config.mastery_algorithm is MasteryAlgorithm.ELO
+    assert sliding_config.mastery_algorithm is MasteryAlgorithm.SLIDING_WINDOW
+    assert elo_config.elo_k_factor == load_config().elo_k_factor
+    assert elo_config.elo_half_life_days == load_config().elo_half_life_days
+    assert sliding_config.mastery_window_size == load_config().mastery_window_size
+
+    elo_students = report.reports["elo"].students
+    sliding_students = report.reports["sliding_window"].students
+    assert [student.student_index for student in elo_students] == [0, 1]
+    assert [student.learner_id for student in elo_students] == [
+        student.learner_id for student in sliding_students
+    ]
+    assert [student.config for student in elo_students] == [
+        student.config for student in sliding_students
+    ]
+    assert report.reports["elo"].config.app_config.mastery_algorithm is MasteryAlgorithm.ELO
+    assert (
+        report.reports["sliding_window"].config.app_config.mastery_algorithm
+        is MasteryAlgorithm.SLIDING_WINDOW
+    )
+
+    metrics = {metric.metric: metric for metric in report.metrics}
+    assert set(metrics) == {
+        "total_answers",
+        "accuracy",
+        "mean_final_mastery",
+        "mean_mastered_rate",
+        "completion_rate",
+        "mean_rounds_to_completion",
+        "mean_mastery_gain",
+        "mean_points_visited",
+        "prerequisite_violation_rate",
+        "mean_fit_score",
+    }
+    elo_metrics = report.reports["elo"].metrics
+    sliding_metrics = report.reports["sliding_window"].metrics
+    assert metrics["accuracy"].elo == pytest.approx(elo_metrics.accuracy)
+    assert metrics["accuracy"].sliding_window == pytest.approx(sliding_metrics.accuracy)
+    assert metrics["mean_final_mastery"].elo == pytest.approx(
+        elo_metrics.mastery.mean_final_mastery
+    )
+    assert metrics["mean_final_mastery"].sliding_window == pytest.approx(
+        sliding_metrics.mastery.mean_final_mastery
+    )
+    assert metrics["mean_fit_score"].elo == pytest.approx(elo_metrics.difficulty_fit.mean_fit_score)
+    for metric in report.metrics:
+        if metric.elo is not None and metric.sliding_window is not None:
+            assert metric.delta == pytest.approx(metric.elo - metric.sliding_window)
+
+    markdown = render_comparison_markdown(report)
+    assert "# 掌握度算法对比报告" in markdown
+    assert "## 运行配置" in markdown
+    assert "## 算法参数" in markdown
+    assert "## 汇总指标对比" in markdown
+    assert "## 各模拟学生对比" in markdown
+    assert "差值（elo - sliding_window）" in markdown
+    assert f"| ELO 步长 K | {elo_config.elo_k_factor} | — |" in markdown
+    assert f"| 掌握度滑动窗口 | — | {sliding_config.mastery_window_size} |" in markdown
+    assert "## 指标口径" in markdown
+
+
+def test_comparison_report_is_reproducible_with_fixed_seed(tmp_path: Path) -> None:
+    """固定种子与离线 provider 下，两次对比运行的 JSON 与 Markdown 完全一致。"""
+    config = EvaluationConfig(
+        students=2,
+        level=0.5,
+        error_pattern=ErrorPattern.RANDOM,
+        rounds=10,
+        seed=2026,
+    )
+
+    first = run_comparison_evaluation(
+        config,
+        question_provider_factory=OfflineProvider,
+        database_path=tmp_path / "first.sqlite3",
+    )
+    second = run_comparison_evaluation(
+        config,
+        question_provider_factory=OfflineProvider,
+        database_path=tmp_path / "second.sqlite3",
+    )
+
+    assert first.model_dump(mode="json") == second.model_dump(mode="json")
+    assert render_comparison_markdown(first) == render_comparison_markdown(second)
+
+
+def test_cli_compare_runs_both_algorithms_offline(tmp_path: Path) -> None:
+    """CLI 的 compare 模式默认离线并行运行两种算法并写出对比报告。"""
+    exit_code = main(
+        [
+            "--students",
+            "1",
+            "--level",
+            "1.0",
+            "--error-pattern",
+            "none",
+            "--rounds",
+            "30",
+            "--seed",
+            "7",
+            "--algorithm",
+            "compare",
+            "--output-dir",
+            str(tmp_path),
+        ]
+    )
+
+    assert exit_code == 0
+    json_path = tmp_path / "simulated_eval_comparison.json"
+    markdown_path = tmp_path / "simulated_eval_comparison.md"
+    assert json_path.exists()
+    assert markdown_path.exists()
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    assert payload["evaluation"]["seed"] == 7
+    assert set(payload["reports"]) == {"elo", "sliding_window"}
+    assert payload["configs"]["elo"]["mastery_algorithm"] == "elo"
+    assert payload["configs"]["sliding_window"]["mastery_algorithm"] == "sliding_window"
+    metric_names = {metric["metric"] for metric in payload["metrics"]}
+    assert {
+        "accuracy",
+        "mean_final_mastery",
+        "completion_rate",
+        "mean_fit_score",
+    } <= metric_names
+    markdown = markdown_path.read_text(encoding="utf-8")
+    assert "# 掌握度算法对比报告" in markdown
+    assert "## 汇总指标对比" in markdown
+    assert "## 各模拟学生对比" in markdown
+
+
+def test_cli_can_run_single_algorithm_override(tmp_path: Path) -> None:
+    """CLI 可显式指定单个算法，报告与 Markdown 反映该算法配置。"""
+    exit_code = main(
+        [
+            "--students",
+            "1",
+            "--level",
+            "1.0",
+            "--error-pattern",
+            "none",
+            "--rounds",
+            "30",
+            "--seed",
+            "7",
+            "--algorithm",
+            "sliding_window",
+            "--output-dir",
+            str(tmp_path),
+        ]
+    )
+
+    assert exit_code == 0
+    payload = json.loads((tmp_path / "simulated_eval_report.json").read_text(encoding="utf-8"))
+    assert payload["config"]["app_config"]["mastery_algorithm"] == "sliding_window"
+    markdown = (tmp_path / "simulated_eval_report.md").read_text(encoding="utf-8")
+    assert "| 掌握度算法 | sliding_window |" in markdown
+    assert "ELO 步长 K" not in markdown
