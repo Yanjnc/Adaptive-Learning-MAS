@@ -151,11 +151,12 @@ def test_mastery_only_counts_the_recent_window(sliding_learner: Learner) -> None
             sliding_learner.answer_correctly(LEARNER_A_HEADERS)
 
     # 练完后停在最后一个知识点；继续作答对、错、对，最近 3 题是对错对。
+    last_point = sliding_learner.progress(LEARNER_A_HEADERS)["knowledge_point"]["id"]
     sliding_learner.answer_correctly(LEARNER_A_HEADERS)
     sliding_learner.answer_wrongly(LEARNER_A_HEADERS)
     sliding_learner.answer_correctly(LEARNER_A_HEADERS)
 
-    assert sliding_learner.mastery(LEARNER_A_HEADERS)["mixed-within-20"] == pytest.approx(2 / 3)
+    assert sliding_learner.mastery(LEARNER_A_HEADERS)[last_point] == pytest.approx(2 / 3)
 
 
 def test_mastery_is_persisted_and_seen_after_reopen(
