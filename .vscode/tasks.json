@@ -4,7 +4,7 @@
     {
       "label": "Start Backend",
       "type": "shell",
-      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "command": "${workspaceFolder}/backend/.venv/bin/python",
       "args": [
         "-m",
         "uvicorn",
@@ -38,13 +38,10 @@
     {
       "label": "Stop Backend",
       "type": "shell",
-      "command": "taskkill",
+      "command": "pkill",
       "args": [
-        "/F",
-        "/IM",
-        "python.exe",
-        "/FI",
-        "WINDOWTITLE eq *uvicorn*"
+        "-f",
+        "uvicorn app.main:app"
       ],
       "presentation": {
         "reveal": "silent"
@@ -104,7 +101,7 @@
     {
       "label": "Backend: Run Tests (pytest)",
       "type": "shell",
-      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "command": "${workspaceFolder}/backend/.venv/bin/python",
       "args": [
         "-m",
         "pytest",
@@ -118,7 +115,7 @@
     {
       "label": "Backend: Type Check (mypy)",
       "type": "shell",
-      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "command": "${workspaceFolder}/backend/.venv/bin/python",
       "args": [
         "-m",
         "mypy",
@@ -133,7 +130,7 @@
     {
       "label": "Backend: Lint (ruff)",
       "type": "shell",
-      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "command": "${workspaceFolder}/backend/.venv/bin/python",
       "args": [
         "-m",
         "ruff",
@@ -148,7 +145,7 @@
     {
       "label": "Backend: Format Check (ruff)",
       "type": "shell",
-      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "command": "${workspaceFolder}/backend/.venv/bin/python",
       "args": [
         "-m",
         "ruff",
@@ -164,7 +161,7 @@
     {
       "label": "Backend: Format (ruff)",
       "type": "shell",
-      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "command": "${workspaceFolder}/backend/.venv/bin/python",
       "args": [
         "-m",
         "ruff",
@@ -226,7 +223,7 @@
     {
       "label": "Install Backend Dependencies",
       "type": "shell",
-      "command": "${workspaceFolder}/backend/.venv/Scripts/pip.exe",
+      "command": "${workspaceFolder}/backend/.venv/bin/pip",
       "args": [
         "install",
         "-e",

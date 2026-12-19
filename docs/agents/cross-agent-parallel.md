@@ -7,16 +7,24 @@ Several agent **software** (WorkBuddy, Claude Code, Codex, Cursor, …) work thi
 Break these and the scheme stops working:
 
 1. One ticket → one worktree → one branch. No two tools in one worktree; no branch switching under an active checkout.
-2. Only the **integrator** writes `main`. Implementers commit only to their own `feature/<id>-<slug>` branch (`AGENTS.md` is the single source for naming; the grandfather clause there covers branches claimed before a naming change).
+2. Only the **integrator** writes `main`. Implementers commit only to their own `feature/<id>-<slug>` branch (naming and grandfather clause in **Conventions** below).
 3. Only the **integrator** closes issues, and only after the merge. An implementer reports readiness; it does not close.
 4. A claim is an **assignee**, not a comment. The comment is the audit trail and the stale-clock.
 5. Progress is checkpointed as `wip(#N): …` commits. Uncommitted work is not a recovery point.
+
+The primary checkout (the repo root) is shared, and its `main` is the only copy of the integration branch: another tool can switch its HEAD between two of your commands, and your commit then lands on *their* branch, on the wrong base. Before any commit or merge, print `git rev-parse --abbrev-ref HEAD` and confirm it is the branch you expect. Create a worktree for your own work and leave the primary checkout to the integrator. `git worktree add <path> main` fails while `main` is checked out in the primary checkout — that refusal is the signal to do your work in a detached worktree (`git worktree add --detach <path> main`) instead of borrowing the shared one.
+
+## Conventions
+
+- **Branch naming**: `feature/<issue-number>-<slug>`, e.g. `feature/12-mastery-report`. Historical branches use `t<number>-<slug>`, `agent/<id>-<slug>` and `codex/<name>`; do not create new ones in those shapes. **Grandfather clause**: a branch already recorded in its issue's claim comment is not renamed. The branch name is a convention, not an invariant — the invariants are one-ticket-one-worktree-one-branch and integrator-only-writes-`main`. A review must not report an already-claimed branch as a violation; raise it as a note at most.
+- **Commit messages**: Conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, …). Cross-tool checkpoint commits use `wip(#N): <what is done>` with `gates: red|green`.
+- **Scope prefixes** and **`## Blocked by`** live in issue titles and bodies — see `docs/agents/issue-tracker.md`.
 
 ## Prerequisites — verify before the first parallel run
 
 Cross-software only works if every tool has the same skills and the same abilities:
 
-- **Same skills, same version.** WorkBuddy loads project skills from `.workbuddy/skills/<name>/SKILL.md`; the `skills` CLI installs to `.agents/skills/` and links to Claude Code, Cline, Codex, Cursor and Copilot. Sync by copying, never symlinking, per `docs/agents/workbuddy-skills.md`. Verify with `npx skills@latest list --json`. A tool with an older `/implement` will not do the TDD → commit → review sequence the SOP assumes.
+- **Same skills, same version.** WorkBuddy reads `.workbuddy/skills/<name>/SKILL.md`, CodeBuddy Code reads `.codebuddy/skills/<name>/SKILL.md`; the `skills` CLI installs to `.agents/skills/` and links to Claude Code, Cline, Codex, Cursor and Copilot. Sync by copying, never symlinking, per `docs/agents/project-skills.md`. Verify with `npx skills@latest list --json`. A tool with an older `/implement` will not do the TDD → commit → review sequence the SOP assumes.
 - **Tracker access in every tool.** `gh` is not installed here; the REST API uses the PAT in the local git credential store (`docs/agents/issue-tracker.md`). Test one read-only API call *from inside each tool* before claiming anything — sandbox or credential isolation can make a tool unable to fetch, assign or close issues.
 - **Shell and git capability.** Each tool must be able to create worktrees, commit, and run both gate suites. Some tools sandbox writes outside the workspace or block network access by default.
 - **`.scratch/` is a frozen, read-only archive.** No tool may clean it up or edit the spec in place; spec changes get new tickets.
@@ -44,7 +52,7 @@ Run `/grill-with-docs` → `/to-spec` → `/to-tickets` in a single context wind
    CLAIM <tool-name> <ISO-8601 timestamp> worktree <absolute path> branch <branch>
    ```
 
-4. Create the worktree: `git worktree add -b feature/12-<slug> D:/projects/adaptive-math-tutor-wt/12 main`.
+4. Create the worktree: `git worktree add -b feature/12-<slug> ../adaptive-math-tutor-wt/12 main`.
 5. **Stale claim**: if an issue is assigned but has had no commit and no comment for 2 hours, the claim is abandoned. Post `STALE-TAKEOVER <timestamp>`, reassign to yourself, and proceed. This is what stops a quota death from parking a ticket forever.
 
 ## Phase 2 — implement, with checkpoint commits
@@ -52,8 +60,8 @@ Run `/grill-with-docs` → `/to-spec` → `/to-tickets` in a single context wind
 Preflight before any edit — abort on mismatch:
 
 ```bash
-git -C D:/projects/adaptive-math-tutor-wt/12 rev-parse --show-toplevel   # must be the worktree
-git -C D:/projects/adaptive-math-tutor-wt/12 rev-parse --abbrev-ref HEAD  # must be feature/12-<slug>
+git -C ../adaptive-math-tutor-wt/12 rev-parse --show-toplevel   # must be the worktree
+git -C ../adaptive-math-tutor-wt/12 rev-parse --abbrev-ref HEAD  # must be feature/12-<slug>
 ```
 
 Then run `/implement #12`. It fetches the ticket and spec, drives `/tdd`, runs checks and commits. Two deliberate deviations from its default:
@@ -63,7 +71,7 @@ Then run `/implement #12`. It fetches the ticket and spec, drives `/tdd`, runs c
 
 Before reporting, merge the integration tip into your branch and re-run all gates. `/implement` already calls `/code-review` itself and commits fixes on top — do **not** invoke it a second time. Just make sure that call uses `main` as its fixed point.
 
-Quality gates: backend `pytest -q`, `mypy --strict`, `ruff check`, `ruff format --check`; frontend `npm run build`.
+Quality gates: run the backend and frontend gates defined in `AGENTS.md`.
 
 ## Phase 3 — integrate (serial)
 
@@ -107,15 +115,15 @@ git -C <worktree> diff --check
 ```text
 @skill:implement #12
 
-Worktree: D:/projects/adaptive-math-tutor-wt/12 (branch feature/12-<slug>).
+Worktree: ../adaptive-math-tutor-wt/12 (relative to repo root; branch feature/12-<slug>).
 Before starting: fetch issue #12 fresh; require ready-for-agent and assignee == null;
 verify every blocker in "## Blocked by" is closed via the API; set the assignee to
 this tool, then comment "CLAIM <tool> <ISO timestamp> ...".
 Run the branch/worktree preflight. Abort on mismatch.
 Commit only to this branch. Do not touch main, do not close the issue, do not close
 any parent issue. Checkpoint with wip(#12): ... commits at phase boundaries.
-When done: merge main into this branch -> re-run gates (backend: pytest -q, mypy
---strict, ruff check, ruff format --check; frontend: npm run build). /implement
+When done: merge main into this branch -> re-run the quality gates defined in
+AGENTS.md. /implement
 already runs /code-review and commits fixes on top; do not call it again, only
 ensure its fixed point is main. Then post READY-TO-MERGE with branch, commits
 and gate results. Do not close the issue.

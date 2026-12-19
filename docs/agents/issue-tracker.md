@@ -2,16 +2,16 @@
 
 Work items for this repo live on GitHub: https://github.com/Yanjnc/Adaptive-Learning-MAS/issues
 
-The local markdown files under `.scratch/<feature-slug>/` are a **frozen historical archive** (spec v2.0 plus tickets 01–15 of the adaptive-math-tutor effort). Read them for context; do not create new local tickets and do not reopen archived ones. The spec (`.scratch/adaptive-math-tutor/spec.md`) remains the source of truth for product decisions and is versioned in git — issues reference it rather than duplicate it.
+The local markdown files under `.scratch/<feature-slug>/` are a **frozen historical archive** (the phase-1 spec plus tickets 01–15 of the adaptive-math-tutor effort). Read them for context; never edit them, do not create new local tickets and do not reopen archived ones. The spec (`.scratch/adaptive-math-tutor/spec.md`) is the frozen product source of truth for phase 1: issues reference it rather than duplicate it, and later spec changes are recorded as new issues, not in-place edits.
 
 ## Conventions
 
 - One work item = one GitHub issue. Every issue **title starts with its number** (`#12 【演示范围】…`) so it can be grabbed with `@skill:implement #12`. Scope prefixes stay: 【演示范围】 or 【完整范围】.
 - Every issue body carries a `## Blocked by` section: one `- #N — <reason>` per blocking issue, or `- None (can start immediately)`. A dependency whose issue is closed is not a blocker; note it in prose if useful. Ad-hoc lines such as "依赖：#1" are not a substitute — they are not parseable by agents.
 - Label an issue `ready-for-agent` when all its blockers are closed. That label is the frontier: agents pick work from it, and one agent takes one issue at a time in its own worktree.
-- Claim before you start: assign yourself and/or leave a comment saying you are taking it. Work happens in a per-ticket worktree (`D:\projects\adaptive-math-tutor-wt\<id>`), never by switching branches under an active checkout. After the ticket is merged into `main` and closed, remove that worktree with `git worktree remove` so stale checkouts do not accumulate.
+- Claim before you start, work in a per-ticket worktree, and close only after merge — the full procedure and invariants are in `docs/agents/cross-agent-parallel.md`.
 - Close with a dated comment recording the branch, the commits and the verification results (which quality gates were run and what they reported). An issue without a closure comment is not done.
-- Quality gates: backend `pytest -q` + `mypy --strict` + `ruff check` + `ruff format --check`; frontend `npm run build`.
+- Quality gates are defined in `AGENTS.md`.
 
 ## When a skill says "publish to the issue tracker"
 

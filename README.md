@@ -94,8 +94,8 @@ flowchart LR
 手动起也可以：
 
 ```bash
-cd backend && python -m venv .venv && ./.venv/Scripts/python.exe -m pip install -e '.[dev]'
-./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000
+cd backend && python -m venv .venv && ./.venv/bin/python -m pip install -e '.[dev]'
+./.venv/bin/python -m uvicorn app.main:app --reload --port 8000
 cd frontend && npm ci && npm run dev
 ```
 
@@ -223,7 +223,7 @@ curl -s -b /tmp/guide.txt 'http://127.0.0.1:8000/guide/trace?learner_id=<匿名 
 
 ## 评审当天 runbook（导师评审包 D4）
 
-1. **起后端**：`cd backend && ./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000`；或仓库根目录 `./start-dev.sh` 一起起前后端。没配 `DEEPSEEK_API_KEY` 也能起，直接走降级路径（见下）。
+1. **起后端**：`cd backend && ./.venv/bin/python -m uvicorn app.main:app --reload --port 8000`；或仓库根目录 `./start-dev.sh` 一起起前后端。没配 `DEEPSEEK_API_KEY` 也能起，直接走降级路径（见下）。
 2. **造轨迹**：<http://localhost:5173> 上做一题（出题落一行）、答错让 Tutor 引导或主动追问一次（答疑落一行）。
 3. **看轨迹**：指导者端注册/登录 → 凭**邀请码**绑定该学习者 → 总览页的轨迹时间线（评委区）；要直取原始数据也有一旁路：下面 curl 打 `/guide/trace`。
 4. **要重来时**：见「重置两法」。
@@ -242,9 +242,9 @@ curl -s -b /tmp/guide.txt 'http://127.0.0.1:8000/guide/trace?learner_id=<匿名 
 ```bash
 # 入降级路径：不设 DEEPSEEK_API_KEY 重启后端（bash）
 unset DEEPSEEK_API_KEY
-cd backend && ./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000
+cd backend && ./.venv/bin/python -m uvicorn app.main:app --reload --port 8000
 # 回到真实 provider
-DEEPSEEK_API_KEY=sk-... ./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000
+DEEPSEEK_API_KEY=sk-... ./.venv/bin/python -m uvicorn app.main:app --reload --port 8000
 ```
 
 降到降级路径后：题目来自**例题**程序化变形（响应 `degraded: true`）、答疑走确定性兜底提示，闭环不中断；轨迹里新行是 `provider=missing_key` + `outcome=degraded`，原因写明「未配置 DEEPSEEK_API_KEY」。Key 配回来后新出题位重新尝试 LLM，无需清库。
@@ -270,10 +270,10 @@ SQLite 十张表（`backend/app/db.py`）：
 
 ```bash
 cd backend
-./.venv/Scripts/python.exe -m pytest -q                       # 311 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
-./.venv/Scripts/python.exe -m mypy --strict app tests
-./.venv/Scripts/python.exe -m ruff check .
-./.venv/Scripts/python.exe -m ruff format --check .
+./.venv/bin/python -m pytest -q                       # 311 条：主缝隙 HTTP，另有纯函数与 provider 缝隙
+./.venv/bin/python -m mypy --strict app tests
+./.venv/bin/python -m ruff check app tests
+./.venv/bin/python -m ruff format --check app tests
 cd ../frontend && npm run build                               # vue-tsc 类型检查 + vite 构建
 ```
 
@@ -282,9 +282,9 @@ cd ../frontend && npm run build                               # vue-tsc 类型�
 ```bash
 cd backend
 # 端点口径（推荐）：起好后端，量「发出请求 → 第一条 delta」，含题目定位与出题
-ADAPTIVE_MATH_BASE_URL=http://127.0.0.1:8000 ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream.py
+ADAPTIVE_MATH_BASE_URL=http://127.0.0.1:8000 ./.venv/bin/python scripts/smoke_deepseek_stream.py
 # provider 口径：只量上游，用来区分「上游慢」还是「我们慢」
-DEEPSEEK_API_KEY=sk-... ./.venv/Scripts/python.exe scripts/smoke_deepseek_stream.py
+DEEPSEEK_API_KEY=sk-... ./.venv/bin/python scripts/smoke_deepseek_stream.py
 ```
 
 ## 已知限制（如实说明）

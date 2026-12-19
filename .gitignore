@@ -62,5 +62,6 @@ coverage/
 .workbuddy/
 .workbuddy-ai/
 .claude/
+.codebuddy/
 skills-lock.json
 .scratch/acl-recovery/
