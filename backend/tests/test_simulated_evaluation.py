@@ -384,7 +384,7 @@ def test_run_batch_evaluation_switches_mastery_algorithm(tmp_path: Path) -> None
         students=1,
         level=1.0,
         error_pattern=ErrorPattern.NONE,
-        rounds=30,
+        rounds=len(ADAPTIVE_PATH) * 3,
         seed=42,
     )
 
