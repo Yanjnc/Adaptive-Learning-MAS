@@ -9,7 +9,12 @@ from app.content import load_knowledge_graph
 from app.graph import KnowledgePointNode
 from app.models import Difficulty
 from app.question_fallback import fallback_draft, validate_example_template
-from app.question_validation import DifficultyBand, QuestionInvalid, validate_question
+from app.question_validation import (
+    DifficultyBand,
+    QuestionInvalid,
+    validate_question,
+    validate_solution,
+)
 
 
 def _point(point_id: str) -> KnowledgePointNode:
@@ -17,9 +22,11 @@ def _point(point_id: str) -> KnowledgePointNode:
     return next(point for point in graph.knowledge_points if point.id == point_id)
 
 
-def _node(example_stem: str, *, max_operand: int, max_result: int) -> KnowledgePointNode:
+def _node(
+    example_stem: str, *, max_operand: int, max_result: int, terms: tuple[int, ...] = (2,)
+) -> KnowledgePointNode:
     """按题包形状构造一个最小知识点节点，只供降级纯函数使用。"""
-    band = DifficultyBand(terms=[2], max_operand=max_operand, max_result=max_result)
+    band = DifficultyBand(terms=list(terms), max_operand=max_operand, max_result=max_result)
     return KnowledgePointNode.model_validate(
         {
             "id": "synthetic",
@@ -199,5 +206,60 @@ def test_validate_example_template_accepts_mul_div_and_rejects_prose() -> None:
     """题包例题必须能被降级路径解析：算式放行，文字题拒绝。"""
     validate_example_template("3 × 4 = ?")
     validate_example_template("6 × ? = 42")
+    validate_example_template("? ÷ 7 = 4")
     with pytest.raises(QuestionInvalid):
         validate_example_template("三乘四等于几")
+
+
+def test_validate_example_template_requires_a_legal_integer_solution() -> None:
+    """结构能解析还不够：等式必须算得出合法整数解（无整数解、除零、负数都拒绝）。"""
+    with pytest.raises(QuestionInvalid):
+        validate_example_template("6 × ? = 40")
+    with pytest.raises(QuestionInvalid):
+        validate_example_template("6 ÷ 0 = ?")
+    with pytest.raises(QuestionInvalid):
+        validate_example_template("3 - 5 = ?")
+    with pytest.raises(QuestionInvalid):
+        validate_example_template("4 + 5 = 9，9 ÷ 4 = ?")
+
+
+def test_fallback_respects_operator_precedence() -> None:
+    """三项混合运算的降级题与步骤都按先乘除后加减求值，不按从左到右硬算。"""
+    point = _node("2 + 3 × 4 = ?", max_operand=12, max_result=40, terms=(3,))
+    band = DifficultyBand(terms=[3], max_operand=12, max_result=40)
+
+    draft = fallback_draft(point, Difficulty.MEDIUM, 0)
+
+    validate_question(draft.stem, draft.answer, band)
+    validate_solution(draft.stem, draft.answer, draft.solution)
+    assert inspect_stem(draft.stem).answer == draft.answer
+
+
+def test_fallback_uses_left_associativity_for_same_precedence() -> None:
+    """同级乘除按从左到右计算：降级题与步骤都不能算成右结合。"""
+    point = _node("12 ÷ 3 × 2 = ?", max_operand=12, max_result=24, terms=(3,))
+    band = DifficultyBand(terms=[3], max_operand=12, max_result=24)
+
+    draft = fallback_draft(point, Difficulty.MEDIUM, 0)
+
+    validate_question(draft.stem, draft.answer, band)
+    validate_solution(draft.stem, draft.answer, draft.solution)
+    assert inspect_stem(draft.stem).answer == draft.answer
+
+
+def test_fallback_skips_division_by_zero_and_negative_results() -> None:
+    """降级候选跳过除零与负数结果：除法题不会出「÷ 0」，答案始终非负。"""
+    point = _node("6 ÷ 1 = ?", max_operand=10, max_result=10)
+    band = DifficultyBand(terms=[2], max_operand=10, max_result=10)
+
+    for slot in range(5):
+        draft = fallback_draft(point, Difficulty.MEDIUM, slot)
+        assert "÷ 0" not in draft.stem
+        validate_question(draft.stem, draft.answer, band)
+        assert inspect_stem(draft.stem).answer == draft.answer >= 0
+
+
+def test_validate_example_template_accepts_priority_and_left_associative_examples() -> None:
+    """混合运算与同级连算例题只要可求值就放行。"""
+    validate_example_template("2 + 3 × 4 = ?")
+    validate_example_template("12 ÷ 3 × 2 = ?")

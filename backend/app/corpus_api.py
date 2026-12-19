@@ -39,10 +39,12 @@ from app.point_package import (
     PackageAlreadyAccepted,
     PackageNotApplicable,
     PackageNotFound,
+    PackageRejected,
     PackageUnavailable,
     PointAlreadyInGraph,
     PointPackage,
     PointPackageError,
+    PointPackageStatus,
     UnknownExtraPoint,
     accept_package,
     generate_package,
@@ -171,7 +173,7 @@ class PointPackageOut(BaseModel):
 
     knowledge_point_id: str
     knowledge_point_name: str
-    status: str
+    status: PointPackageStatus
     payload: dict[str, Any] | None
     created_at: str | None
     reviewed_at: str | None
@@ -195,7 +197,7 @@ class PointPackagesOut(BaseModel):
 
 class PackageAcceptOut(BaseModel):
     knowledge_point_id: str
-    status: str
+    status: PointPackageStatus
     message: str
     needs_graph_refresh: bool
     reviewed_at: str
@@ -203,7 +205,7 @@ class PackageAcceptOut(BaseModel):
 
 class PackageRejectOut(BaseModel):
     knowledge_point_id: str
-    status: str
+    status: PointPackageStatus
     reviewed_at: str
 
 
@@ -329,6 +331,8 @@ def build_guide_corpus_router(coordinator: Coordinator) -> APIRouter:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except PackageNotApplicable as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except PackageRejected as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except PointPackageError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         if result.needs_graph_refresh:

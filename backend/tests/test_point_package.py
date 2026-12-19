@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from app.db import database_path
 from app.main import create_app
 from app.point_package import normalize_package
-from app.providers import LLMOutputError
+from app.providers import LLMOutputError, LLMProviderError
 from app.providers.fake import ScriptedProvider
 
 GUIDE_CREDENTIALS = {"username": "导师小李", "password": "password123"}
@@ -255,6 +255,44 @@ def test_package_generation_degrades_to_503_after_two_bad_outputs(db_path: Path)
         assert rows[-1]["level"] == "warning"
 
 
+def test_package_generation_retries_provider_error_then_succeeds(db_path: Path) -> None:
+    """provider 第一次抛错也算一次尝试：重试一次仍可拿到合格题包。"""
+    provider = ScriptedProvider([DRAFT_OUTPUT, LLMProviderError("超时"), PACKAGE_OUTPUT])
+    with TestClient(create_app(provider=provider)) as client:
+        register_guide(client)
+        register_new_point(client)
+
+        response = client.post(f"/guide/corpus/knowledge-points/{NEW_POINT_ID}/package")
+
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "pending"
+        package_calls = [call for call in provider.calls if call.agent == "point_package"]
+        assert len(package_calls) == 2
+        assert logged_events("point_package") == []
+
+
+def test_package_generation_degrades_to_503_after_two_provider_errors(db_path: Path) -> None:
+    """provider 连续报错同样耗尽两次尝试：记一条 point_package 日志并回 503。"""
+    provider = ScriptedProvider(
+        [DRAFT_OUTPUT, LLMProviderError("超时"), LLMProviderError("仍然超时")]
+    )
+    with TestClient(create_app(provider=provider)) as client:
+        register_guide(client)
+        register_new_point(client)
+
+        response = client.post(f"/guide/corpus/knowledge-points/{NEW_POINT_ID}/package")
+
+        assert response.status_code == 503
+        assert "不可用" in response.json()["detail"]
+        assert packages_of(client)[0]["status"] == "missing"
+        package_calls = [call for call in provider.calls if call.agent == "point_package"]
+        assert len(package_calls) == 2
+        rows = logged_events("point_package")
+        assert len(rows) == 1
+        assert rows[0]["source"] == "corpus"
+        assert rows[0]["level"] == "warning"
+
+
 def test_normalize_package_rejects_bad_structure_and_gate() -> None:
     missing_question = package_variant()
     missing_question["questions"] = missing_question["questions"][:2]
@@ -316,6 +354,14 @@ def test_reject_then_regenerate_and_accepted_package_is_locked(db_path: Path) ->
         assert rejected.json()["reviewed_at"]
         assert packages_of(client)[0]["status"] == "rejected"
         assert packages_of(client)[0]["payload"] is not None
+
+        blocked = client.post(
+            f"/guide/corpus/knowledge-points/{NEW_POINT_ID}/package/accept", json={}
+        )
+        assert blocked.status_code == 409, blocked.text
+        assert "拒绝" in blocked.json()["detail"]
+        assert packages_of(client)[0]["status"] == "rejected"
+        assert NEW_POINT_ID not in graph_ids(client)
 
         regenerated = client.post(f"/guide/corpus/knowledge-points/{NEW_POINT_ID}/package")
         assert regenerated.status_code == 200, regenerated.text

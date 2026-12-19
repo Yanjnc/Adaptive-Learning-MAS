@@ -14,9 +14,13 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import load_config
+from app.content import load_knowledge_graph
 from app.main import create_app
+from app.mastery import analyse
 from app.providers import LLMProviderError
 from app.providers.fake import ScriptedProvider
+from app.task_advice import build_request
 
 ANON = {"X-Learner-Id": "anon-learner"}
 CREDS = {"username": "小明", "password": "mypassword123"}
@@ -164,6 +168,7 @@ def test_draft_comes_from_the_llm_grounded_in_mastery_and_the_schedule_note(
     # 先修没达标的知识点不在可布置范围里：AI 挑了也会被校验门退回。
     assert "add-within-20-carry | 20以内进位加法 | 尚未练过 | 先修未达标" in prompt
     assert "学校进度（指导者填写，可能为空）: 这周学校在学凑十法" in prompt
+    assert "题量建议取 6 到 12 题。" in provider.calls[-1].system
 
     # 只是草案：没有确认就不该落下任何任务。
     assert client.get("/guide/tasks").json() == []
@@ -272,3 +277,16 @@ def test_draft_is_limited_to_bound_learners(use_script: Any) -> None:
     assert client.post("/guide/register", json=GUIDE_CREDS).status_code == 200
     assert draft(client).status_code == 404
     assert provider.calls == []
+
+
+def test_draft_prompt_count_range_follows_configured_window_size() -> None:
+    """题量建议范围随集中配置的窗口基数派生，不写死在提示词里。"""
+    graph = load_knowledge_graph()
+    config = load_config().model_copy(update={"mastery_window_size": 5})
+    point_ids = [point.id for point in graph.knowledge_points]
+    profile = analyse([], point_ids, config)
+
+    request = build_request(graph, profile, ["add-within-10"], set(), "", config)
+
+    assert "题量建议取 10 到 20 题。" in request.system
+    assert "题量建议取 6 到 12 题。" not in request.system

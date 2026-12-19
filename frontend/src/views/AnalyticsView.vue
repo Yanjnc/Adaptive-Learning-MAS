@@ -282,6 +282,7 @@ const graphLabel = computed(() => {
           </div>
           <div v-else class="bar empty"></div>
           <span class="bv">{{ entry.mastery !== null ? masteryPercent(entry.mastery) + '%' : '—' }}</span>
+          <span v-if="entry.review_due" class="tag warn">到期复习</span>
         </div>
       </template>
     </div>

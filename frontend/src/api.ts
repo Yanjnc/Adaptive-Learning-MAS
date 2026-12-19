@@ -61,6 +61,8 @@ export interface MasteryEntry {
   rating: number | null
   /** 遗忘曲线记忆保持率（0–1）；滑动窗口算法下为 null。 */
   retention: number | null
+  /** 是否按遗忘曲线已到期待复习（曾经达标、衰减后跌破阈值）。 */
+  review_due: boolean
 }
 
 export interface Progress {
