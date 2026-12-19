@@ -77,6 +77,22 @@ def retention_after(elapsed_days: float, half_life_days: float) -> float:
     return math.exp(-math.log(2.0) * elapsed / half_life_days)
 
 
+def is_due_for_review(result: EloEstimate, config: AppConfig) -> bool:
+    """是否到期复习：上次练习时已达标，但遗忘衰减后当前掌握度跌破达标阈值。
+
+    没练过、或能力估计换算的掌握度本就未达标的知识点不是复习点——那属于
+    正常的新知识点/未达标重练；当前掌握度仍达标说明还没遗忘到需要复习。
+    """
+    if result.rating is None or result.mastery is None:
+        return False
+    ability_mastery = mastery_from_rating(
+        result.rating,
+        reference_rating=config.elo_reference_rating,
+        rating_scale=config.elo_rating_scale,
+    )
+    return ability_mastery >= config.mastery_threshold and result.mastery < config.mastery_threshold
+
+
 def estimate(answers: Sequence[AnswerRecord], config: AppConfig, *, now: datetime) -> EloEstimate:
     """从某知识点的答题记录（按作答先后）估计当前能力与掌握度。
 
