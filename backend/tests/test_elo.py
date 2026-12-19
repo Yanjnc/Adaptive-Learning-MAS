@@ -15,6 +15,7 @@ from app.config import AppConfig, MasteryAlgorithm
 from app.elo import (
     estimate,
     expected_score,
+    is_due_for_review,
     mastery_from_rating,
     retention_after,
     updated_rating,
@@ -231,5 +232,59 @@ def test_forgetting_decay_returns_a_mastered_point_to_review() -> None:
     stale = analyse(answers, ["a", "b", "c"], cfg, now=later)
     assert stale.retention["a"] == pytest.approx(0.5)
     assert stale.mastery["a"] < cfg.mastery_threshold
-    selected_stale = select_knowledge_point(graph, stale.mastery, cfg.mastery_threshold)
+    assert stale.review_due == frozenset({"a", "b"})
+    selected_stale = select_knowledge_point(
+        graph,
+        stale.mastery,
+        cfg.mastery_threshold,
+        review_due=stale.review_due,
+        retention=stale.retention,
+    )
     assert selected_stale is not None and selected_stale.id == "a"
+
+
+def test_review_is_due_only_after_mastery_decays_below_threshold() -> None:
+    """到期复习：曾经达标、但遗忘衰减后掌握度跌破阈值；未到期、从未达标与没练过都不算。"""
+    cfg = config()
+    mastered = [
+        record(True),
+        record(True, answered_at="2026-12-01T00:00:01+00:00"),
+        record(True, Difficulty.HIGH, "2026-12-01T00:00:02+00:00"),
+    ]
+    fresh = estimate(mastered, cfg, now=datetime(2026, 12, 1, 0, 0, 2, tzinfo=UTC))
+    stale = estimate(mastered, cfg, now=datetime(2026, 12, 8, 0, 0, 2, tzinfo=UTC))
+    one_correct = estimate([record(True)], cfg, now=datetime(2026, 12, 8, tzinfo=UTC))
+
+    assert is_due_for_review(fresh, cfg) is False
+    assert is_due_for_review(stale, cfg) is True
+    assert is_due_for_review(one_correct, cfg) is False
+    assert is_due_for_review(estimate([], cfg, now=datetime(2026, 12, 1, tzinfo=UTC)), cfg) is False
+
+
+def test_analyse_marks_due_review_points_from_historical_times() -> None:
+    """带历史时间的记录：刚掌握未到期不算复习点，隔一个半衰期后标为到期复习。"""
+    cfg = config()
+    answers = [
+        record(True, point_id="a"),
+        record(True, answered_at="2026-12-01T00:00:01+00:00", point_id="a"),
+        record(True, Difficulty.HIGH, "2026-12-01T00:00:02+00:00", "a"),
+    ]
+
+    fresh = analyse(answers, ["a", "b"], cfg, now=datetime(2026, 12, 1, 0, 0, 2, tzinfo=UTC))
+    stale = analyse(answers, ["a", "b"], cfg, now=datetime(2026, 12, 8, 0, 0, 2, tzinfo=UTC))
+
+    assert fresh.review_due == frozenset()
+    assert stale.review_due == frozenset({"a"})
+
+
+def test_sliding_window_has_no_forgetting_review_points() -> None:
+    """滑动窗口没有遗忘衰减，不产生到期复习点（对比基线行为不变）。"""
+    answers = [record(True), record(True), record(True)]
+    profile = analyse(
+        answers,
+        ["a"],
+        config(mastery_algorithm="sliding_window", mastery_window_size=3),
+        now=datetime(2026, 12, 8, tzinfo=UTC),
+    )
+
+    assert profile.review_due == frozenset()

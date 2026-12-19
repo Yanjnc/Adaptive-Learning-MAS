@@ -37,6 +37,24 @@ ADAPTIVE_PATH = [
     "add-subtract-relation",
     "solve-unknown-addend",
     "mixed-within-20",
+    "round-ten-add-subtract",
+    "two-digit-plus-one-no-carry",
+    "two-digit-minus-one-no-borrow",
+    "two-digit-plus-one-carry",
+    "two-digit-add-two-digit-no-carry",
+    "two-digit-minus-one-borrow",
+    "two-digit-sub-two-digit-no-borrow",
+    "two-digit-add-two-digit-carry",
+    "two-digit-sub-two-digit-borrow",
+    "add-subtract-within-100",
+    "solve-unknown-within-100",
+    "multiplication-basic",
+    "multiplication-7-9",
+    "solve-unknown-factor",
+    "division-basic",
+    "solve-unknown-dividend",
+    "solve-unknown-divisor",
+    "mixed-multiply-divide",
 ]
 
 
@@ -77,11 +95,12 @@ def _record(
 def test_batch_evaluation_drives_real_learning_loop_and_builds_report(tmp_path: Path) -> None:
     """批量运行真实走诊断→规划→练习→判分，产出含配置与汇总指标的完整报告。"""
     provider = RecordingProvider(OfflineProvider())
+    rounds = len(ADAPTIVE_PATH) * 3
     config = EvaluationConfig(
         students=2,
         level=1.0,
         error_pattern=ErrorPattern.NONE,
-        rounds=30,
+        rounds=rounds,
         seed=42,
     )
 
@@ -104,12 +123,12 @@ def test_batch_evaluation_drives_real_learning_loop_and_builds_report(tmp_path: 
 
     assert len(report.students) == 2
     for student in report.students:
-        assert len(student.records) == 30
-        assert student.metrics.total_answers == 30
+        assert len(student.records) == rounds
+        assert student.metrics.total_answers == rounds
         assert student.metrics.accuracy == 1.0
         assert student.metrics.completed is True
-        assert student.metrics.mastered_points == student.metrics.total_points == 10
-        assert student.metrics.rounds_to_completion == 30
+        assert student.metrics.mastered_points == student.metrics.total_points == len(ADAPTIVE_PATH)
+        assert student.metrics.rounds_to_completion == rounds
         assert student.metrics.path == ADAPTIVE_PATH
         assert student.metrics.prerequisite_violations == 0
         assert all(
@@ -124,16 +143,16 @@ def test_batch_evaluation_drives_real_learning_loop_and_builds_report(tmp_path: 
             student.metrics.final_mean_mastery
         )
         assert student.records[0].knowledge_point == "add-within-10"
-        assert student.records[-1].knowledge_point == "mixed-within-20"
+        assert student.records[-1].knowledge_point == ADAPTIVE_PATH[-1]
 
     assert report.metrics.total_students == 2
-    assert report.metrics.total_answers == 60
+    assert report.metrics.total_answers == rounds * 2
     assert report.metrics.accuracy == 1.0
     assert report.metrics.mastery.completion_rate == 1.0
     assert app_config.mastery_threshold <= report.metrics.mastery.mean_final_mastery < 1.0
-    assert report.metrics.mastery.mean_rounds_to_completion == 30.0
+    assert report.metrics.mastery.mean_rounds_to_completion == float(rounds)
     assert report.metrics.path_planning.prerequisite_violation_rate == 0.0
-    assert report.metrics.path_planning.mean_points_visited == 10.0
+    assert report.metrics.path_planning.mean_points_visited == float(len(ADAPTIVE_PATH))
 
     markdown = render_markdown(report)
     assert "# 模拟学生评估报告" in markdown
@@ -234,7 +253,8 @@ def test_report_metrics_are_recomputable_from_records(tmp_path: Path) -> None:
         assert metrics.mastery_gain == pytest.approx(
             metrics.final_mean_mastery - metrics.mastery_curve[0].mean_mastery
         )
-        assert metrics.mastered_rate == pytest.approx(metrics.mastered_points / 10)
+        assert metrics.total_points == len(ADAPTIVE_PATH)
+        assert metrics.mastered_rate == pytest.approx(metrics.mastered_points / len(ADAPTIVE_PATH))
 
     dumped = report.model_dump(mode="json")
     assert dumped["config"]["evaluation"]["seed"] == 123

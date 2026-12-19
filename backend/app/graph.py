@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from pydantic import BaseModel, ValidationError
 
@@ -139,20 +139,49 @@ def select_knowledge_point(
     graph: KnowledgeGraph,
     mastery: Mapping[str, float],
     threshold: float,
+    *,
+    review_due: Collection[str] = (),
+    retention: Mapping[str, float | None] | None = None,
 ) -> KnowledgePointNode | None:
     """路径规划：在知识图谱上选下一个要练的知识点（spec 学习循环·规划）。
 
-    候选 = 先修全部达标（掌握度 ≥ 阈值）且自身未达标的知识点；按拓扑序取
-    第一个——同层多个未达标点按内容顺序确定性选点，孤立节点没有先修、
-    随时可选。掌握度缺失按未达标处理；全部达标返回 None。
+    候选 = 先修全部达标（掌握度 ≥ 阈值）且自身未达标的知识点。到期复习点优先：
+    曾经达标、按遗忘曲线衰减后掌握度跌破阈值（学情分析标出 ``review_due``）的
+    知识点，只要先修全部达标，就先于按先修顺序推进的新知识点选中；多个到期点
+    按记忆保持率从低到高（遗忘最多优先），相同保持率按固定拓扑顺序，结果确定。
+    没有到期点时按拓扑序取第一个——同层多个未达标点按内容顺序确定性选点，
+    孤立节点没有先修、随时可选。掌握度缺失按未达标处理；全部达标返回 None。
     """
     by_id: dict[str, KnowledgePointNode] = {point.id: point for point in graph.knowledge_points}
+    order = knowledge_point_order(graph)
+    position = {point_id: index for index, point_id in enumerate(order)}
     mastered = {point_id for point_id, value in mastery.items() if value >= threshold}
     prerequisites: dict[str, set[str]] = {point.id: set() for point in graph.knowledge_points}
     for edge in graph.edges:
         prerequisites[edge.target].add(edge.source)
 
-    for point_id in knowledge_point_order(graph):
-        if point_id not in mastered and prerequisites[point_id] <= mastered:
+    def selectable(point_id: str) -> bool:
+        return point_id not in mastered and prerequisites[point_id] <= mastered
+
+    due = sorted(
+        (point_id for point_id in review_due if point_id in by_id and selectable(point_id)),
+        key=lambda point_id: (
+            _retention_or_one(retention, point_id),
+            position[point_id],
+        ),
+    )
+    if due:
+        return by_id[due[0]]
+
+    for point_id in order:
+        if selectable(point_id):
             return by_id[point_id]
     return None
+
+
+def _retention_or_one(retention: Mapping[str, float | None] | None, point_id: str) -> float:
+    """取记忆保持率排序键；缺失按 1（未遗忘）处理，不影响确定性。"""
+    if retention is None:
+        return 1.0
+    value = retention.get(point_id)
+    return 1.0 if value is None else value

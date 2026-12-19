@@ -343,3 +343,98 @@ def test_invalid_difficulty_band_is_rejected() -> None:
 
     with pytest.raises(ContentError, match="difficulty_bands"):
         parse_graph(data)
+
+
+# 遗忘曲线复习安排：到期复习点优先，但仍遵守先修依赖与达标判定。
+
+
+def test_due_review_point_is_chosen_before_new_frontier() -> None:
+    """到期复习点优先于沿先修顺序推进：分支图上 b 在前，但 c 到期就先复习 c。"""
+    graph = parse_graph(branching_graph_data())
+
+    selected = select_knowledge_point(
+        graph,
+        {"a": 1.0, "b": 0.5, "c": 0.5},
+        threshold=0.8,
+        review_due={"c"},
+        retention={"c": 0.4},
+    )
+
+    assert selected is not None and selected.id == "c"
+
+
+def test_not_due_point_is_not_promoted_as_review() -> None:
+    """未到期点不享受复习优先：按固定顺序选 b，而不是跳过 b 去选 c。"""
+    graph = parse_graph(branching_graph_data())
+
+    selected = select_knowledge_point(
+        graph,
+        {"a": 1.0, "b": 0.5, "c": 0.5},
+        threshold=0.8,
+        review_due=set(),
+        retention={"b": 0.9, "c": 0.9},
+    )
+
+    assert selected is not None and selected.id == "b"
+
+
+def test_due_review_picks_lowest_retention_then_graph_order_deterministically() -> None:
+    """多个到期点：记忆保持率最低（遗忘最多）优先；相同保持率按固定图谱顺序，结果确定。"""
+    graph = parse_graph(branching_graph_data())
+    mastery = {"a": 1.0, "b": 0.5, "c": 0.5}
+
+    selected = select_knowledge_point(
+        graph,
+        mastery,
+        0.8,
+        review_due={"b", "c"},
+        retention={"b": 0.5, "c": 0.2},
+    )
+    assert selected is not None and selected.id == "c"
+    again = select_knowledge_point(
+        graph,
+        mastery,
+        0.8,
+        review_due={"b", "c"},
+        retention={"b": 0.5, "c": 0.2},
+    )
+    assert again is not None and again.id == "c"
+
+    tied = select_knowledge_point(
+        graph,
+        mastery,
+        0.8,
+        review_due={"b", "c"},
+        retention={"b": 0.3, "c": 0.3},
+    )
+    assert tied is not None and tied.id == "b"
+
+
+def test_due_review_respects_prerequisites() -> None:
+    """先修未达标时不能越过先修复习后续知识点；先修本身到期则先复习先修。"""
+    graph = parse_graph(valid_graph_data())
+
+    selected = select_knowledge_point(
+        graph,
+        {"a": 0.5, "b": 0.5, "c": 0.5},
+        threshold=0.8,
+        review_due={"b", "a"},
+        retention={"a": 0.5, "b": 0.2},
+    )
+
+    assert selected is not None and selected.id == "a"
+
+
+def test_mastered_point_is_never_selected_even_if_flagged_for_review() -> None:
+    """已掌握（掌握度仍达标）的点不误选，即使被标成到期复习也跳过。"""
+    graph = parse_graph(valid_graph_data())
+
+    selected = select_knowledge_point(
+        graph,
+        {"a": 1.0, "b": 0.9, "c": 0.5},
+        threshold=0.8,
+        review_due={"b"},
+        retention={"b": 0.9},
+    )
+
+    assert selected is not None and selected.id == "c"

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from app.config import AppConfig, MasteryAlgorithm
-from app.elo import estimate
+from app.elo import estimate, is_due_for_review
 from app.models import AnswerRecord
 from app.sliding_window import sliding_window_mastery
 
@@ -51,6 +51,9 @@ class MasteryProfile:
 
     retention: dict[str, float | None]
     """遗忘曲线记忆保持率（0–1）；滑动窗口算法或没练过时为 None。"""
+
+    review_due: frozenset[str]
+    """到期复习的知识点：曾经达标，但遗忘衰减后掌握度跌破达标阈值。"""
 
     def answers_for(self, point_id: str) -> list[AnswerRecord]:
         """某知识点的答题记录，按作答先后；没练过就是空列表。"""
@@ -95,6 +98,7 @@ def analyse(
     enough_evidence: dict[str, bool] = {}
     ratings: dict[str, float | None] = {}
     retention: dict[str, float | None] = {}
+    review_due: set[str] = set()
 
     for point_id in knowledge_point_ids:
         point_answers = answers.get(point_id, [])
@@ -106,6 +110,8 @@ def analyse(
             )
             ratings[point_id] = result.rating
             retention[point_id] = result.retention
+            if is_due_for_review(result, config):
+                review_due.add(point_id)
             continue
 
         enough = len(point_answers) >= config.mastery_window_size
@@ -126,4 +132,5 @@ def analyse(
         algorithm=config.mastery_algorithm,
         ratings=ratings,
         retention=retention,
+        review_due=frozenset(review_due),
     )

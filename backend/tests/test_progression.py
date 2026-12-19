@@ -36,6 +36,24 @@ ADAPTIVE_PATH = [
     "add-subtract-relation",
     "solve-unknown-addend",
     "mixed-within-20",
+    "round-ten-add-subtract",
+    "two-digit-plus-one-no-carry",
+    "two-digit-minus-one-no-borrow",
+    "two-digit-plus-one-carry",
+    "two-digit-add-two-digit-no-carry",
+    "two-digit-minus-one-borrow",
+    "two-digit-sub-two-digit-no-borrow",
+    "two-digit-add-two-digit-carry",
+    "two-digit-sub-two-digit-borrow",
+    "add-subtract-within-100",
+    "solve-unknown-within-100",
+    "multiplication-basic",
+    "multiplication-7-9",
+    "solve-unknown-factor",
+    "division-basic",
+    "solve-unknown-dividend",
+    "solve-unknown-divisor",
+    "mixed-multiply-divide",
 ]
 
 
@@ -51,7 +69,7 @@ def test_new_learner_starts_at_the_entry_point(learner: Learner) -> None:
 
     assert progress["knowledge_point"] == {"id": "add-within-10", "name": "10以内加法"}
     assert progress["mastered_points"] == 0
-    assert progress["total_points"] == 10
+    assert progress["total_points"] == len(ADAPTIVE_PATH)
     assert progress["completed"] is False
     assert all(entry["mastery"] is None for entry in progress["mastery"])
 
@@ -95,7 +113,7 @@ def test_learner_follows_prerequisites_to_completion(learner: Learner) -> None:
 
     progress = learner.progress(LEARNER_HEADERS)
     assert progress["completed"] is True
-    assert progress["mastered_points"] == progress["total_points"] == 10
+    assert progress["mastered_points"] == progress["total_points"] == len(ADAPTIVE_PATH)
 
 
 def test_completed_learner_keeps_practising_the_last_point(learner: Learner) -> None:
@@ -104,10 +122,10 @@ def test_completed_learner_keeps_practising_the_last_point(learner: Learner) -> 
         for _ in range(3):
             learner.answer_correctly(LEARNER_HEADERS)
 
-    learner.answer_correctly(LEARNER_HEADERS)  # 仍在 mixed-within-20 上作答
+    learner.answer_correctly(LEARNER_HEADERS)  # 仍在最后一个知识点上作答
 
     question = learner.question(LEARNER_HEADERS)
-    assert question["knowledge_point"]["id"] == "mixed-within-20"
+    assert question["knowledge_point"]["id"] == ADAPTIVE_PATH[-1]
     assert learner.progress(LEARNER_HEADERS)["completed"] is True
 
 
