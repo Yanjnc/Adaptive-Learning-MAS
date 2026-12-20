@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "prototype": "vite --open /prototype/mvp-ui.html",
+    "prototype:practice": "vite --open /prototype/phase3-practice.html",
     "build": "npm run type-check && vite build",
     "type-check": "vue-tsc --noEmit",
     "preview": "vite preview"
