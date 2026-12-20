@@ -95,7 +95,7 @@ body:has(dialog[open]){overflow:hidden}
 @media(max-width:580px){
  :root{--side:16px}.top{padding-top:6px;gap:4px}.tools button{gap:4px}.brand{font-size:1.2rem}.brand svg{width:33px}.avatar{width:34px;height:34px}
  nav button{font-size:.86rem;gap:5px;padding:0 7px}nav .ic{height:17px;width:17px}nav{padding-bottom:6px}
- .head{margin:20px 0 16px;gap:6px;position:relative}.head h1{font-size:1.38rem}.meta{font-size:.82rem;gap:6px;margin-top:10px}
+ .head{margin:20px 0 16px;gap:6px;position:relative}.head h1{font-size:1.38rem}.meta{font-size:calc(var(--body)*.82);gap:6px;margin-top:10px}
  .meta .ic{width:16px}.meta button{gap:4px}.level:after{margin-left:6px}
  .progress{width:90px;font-size:.8rem;align-self:flex-start}.progress b{font-size:.93rem}.track{margin-top:4px;height:6px}
  .sheet{--pad:19px;padding-top:12px;border-radius:20px}.example{font-size:.96rem}.example button{font-size:.89rem}
@@ -112,9 +112,22 @@ body:has(dialog[open]){overflow:hidden}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .enter{animation:enter .22s ease-out both}
 @keyframes enter{from{opacity:.3;transform:translateY(8px)}to{opacity:1;transform:none}}
-.switcher small{font-size:12px;color:#b4d0ca;border-right:1px solid #ffffff40;padding-right:10px}
+.switcher .modes{color:#c9e2dc;padding:0 10px;gap:6px;font-size:13px;border-radius:24px}
+.modes .ic{width:16px;height:16px}.switcher .modes[aria-pressed=true]{background:#f9df9e;color:#583400}
+.switcher .modes:after{content:'';border-left:1px solid #ffffff45;height:15px;margin-left:4px}
 .switcher span{min-width:116px;text-align:center}
-body:has(input:focus) .switcher{display:none}
+.story .phrase{white-space:nowrap}.chat .bubble:empty{display:none}
+.chat .retry{background:white;color:var(--green);margin:6px 0}
+.feedback:not(.wrong) .ic{background:#13845d;color:white;border-radius:50%;width:27px;height:27px;padding:4px}
+.feedback.enter:not(.wrong) .ic{animation:pop .24s ease-out}
+@keyframes pop{0%{transform:scale(.6)}65%{transform:scale(1.18)}100%{transform:scale(1)}}
+.mobile-buddy{display:none}.A .sheet{overflow:clip}.A .art{max-width:310px}
+.A .story{margin-top:22px}.A .equation{margin-top:20px}
+@media(max-width:880px){.A .actions .link>.ic{display:none}.mobile-buddy{display:flex}.A .story{margin-top:10px}.A .actions .link{padding-left:4px}}
+@media(max-width:580px){.A .story{min-height:148px;margin:16px 0 0}.A .story p{line-height:1.8;width:62%}.A .art{width:47%;right:-20px}.A .equation{margin:20px 0 32px}.A .actions{padding:18px 0 22px}.A .actions .link{padding-left:6px}}
+@media(max-width:370px){.A .art{right:-13px;width:44%}.A .actions .link{padding:0 4px}.mobile-buddy svg{width:26px}.A .actions{gap:3px}}
+@media(max-height:780px){.switcher{position:sticky;bottom:8px;width:max-content;left:auto;transform:none;margin:12px auto 0}body{padding-bottom:10px}}
+.A .feedback:not(.wrong){background:#fffef8;border:1px solid #e9e1bb;color:var(--ink)}
 #options{padding:22px;min-width:min(335px,92vw)}#options .row{margin-bottom:12px}
 #options h2{font-size:1.15rem}#options>button{width:100%;justify-content:flex-start}
 .other{max-width:680px;margin:42px auto;display:grid;gap:20px;font-size:var(--body)}.other .primary{justify-self:start}
@@ -147,8 +160,8 @@ body:has(input:focus) .switcher{display:none}
  .C .story{margin:8px 0 0;padding:16px 14px}.C .story p{width:65%;font-size:calc(var(--body)*1.1)}.C .art{width:36%;right:0}.C .feedback{margin-left:0}
  .C .equation{font-size:clamp(30px,8vw,40px);background:#dff4e9;padding:14px;align-self:flex-end;border-radius:20px 4px 20px 20px}.C .actions{gap:12px}
 }
-@media(max-width:370px){.progress{width:86px}.progress .row{gap:3px}.C .speaker h2{display:none}.C .head h1{font-size:1.25rem}.pad .primary{padding:0 4px}.C .equation{padding:10px}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;transform:none!important}.switcher{transform:translateX(-50%)!important}}
+@media(max-width:370px){.progress{width:80px}.progress .row{gap:2px;font-size:calc(var(--body)*.76)}.C .speaker h2{display:none}.C .head h1{font-size:calc(var(--body)*1.3)}.pad .primary{padding:0 4px}.C .equation{padding:10px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}button:active{transform:none}}
 </style>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -214,6 +227,7 @@ const icons={
  check:'M4 12l5 5L20 6',font:'M2 19 8 5l6 14M4 15h8m3-4h7m-3.5 0v8',
  send:'m5 11 7-7 7 7M12 5v15',cross:'M6 6l12 12M6 18 18 6',
  erase:'M10 5h11v14H10l-7-7zM12 9l6 6m0-6-6 6',
+ tune:'M3 7h3m5 0h10M3 17h10m5 0h3M6 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M13 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0',
 }
 const ic=name=>`<svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`
 const art=(id,size)=>`<svg aria-hidden="true" width="${size}" height="${size}"><use href="#${id}"/></svg>`
@@ -227,15 +241,22 @@ const extras={settings:'设置',account:'登录 / 注册',guide:'指导者端'}
 const questions=[[38,27],[19,13],[27,16]]
 let index=0,phase='loading',draft='',opened=false,score=68
 let revealed=false,messages=[],question='',replyTimer,busy=false
+let mode='正常',missing=false,warning='',retry=null
 const narrow=matchMedia('(max-width:880px)')
 const graded=()=>phase==='correct'||phase==='wrong'
 const q=()=>questions[index%questions.length]
 const number=()=>`第 ${index+1} 题`
 const stem=()=>`${q()[0]} + ${q()[1]} = ?`
-function tell(message){$('#notice').textContent=message}
+function tell(message){($('dialog[open] [role=status]')||$('#notice')).textContent=message}
 function switcher(){
- $('.switcher').innerHTML=`<button data-move="-1" aria-label="上一方案">${ic('left')}</button><small>原型</small><span>${variant} · ${variants[variant]}</span><button data-move="1" aria-label="下一方案">${ic('right')}</button>`
+ $('.switcher').innerHTML=`<button data-move="-1" aria-label="上一方案">${ic('left')}</button><button class="modes" data-act="modes" aria-label="演示状态" title="演示状态" aria-pressed="${mode!=='正常'}">${ic('tune')}${mode==='正常'?'原型':mode}</button><span>${variant} · ${variants[variant]}</span><button data-move="1" aria-label="下一方案">${ic('right')}</button>`
 }
+function scenario(){
+ const options=['正常','提交失败','题目过期','旧题无步骤','回复失败','备用提示']
+ $('#options').innerHTML=`<div class="row spread"><h2 id="menu-title">演示状态</h2><button aria-label="关闭" data-act="close">${ic('cross')}</button></div><p class="muted">仅模拟下一次提交或小芽回复。</p>${options.map(v=>`<button data-mode="${v}" aria-pressed="${mode===v}">${v}</button>`).join('')}`
+ $('#options').showModal()
+}
+function useMode(){mode='正常';switcher()}
 function move(by){
  const keys=Object.keys(variants);variant=keys[(keys.indexOf(variant)+by+3)%3]
  // file: 下部分浏览器禁止改写查询串，用片段保留免安装试用时的方案。
@@ -274,10 +295,12 @@ function heading(){return `<div class="head"><div><h1 tabindex="-1">两位数进
  <div class="progress"><div class="row spread">掌握度 <b>${score}%</b></div><div class="track"><div style="width:${score}%"></div></div></div></div>`}
 function example(){return `<div class="example"><span class="label">${number()}</span>${immersive?'':`<button type="button" aria-expanded="${opened}" class="link" data-act="example">${ic('book')}${opened?'收起':'看'}例题${ic('down')}</button>`}</div>`}
 const worked=()=>opened&&!immersive?'<div class="worked"><b>28 + 15 = 43</b>个位 8 + 5 = 13，满十进一；十位 2 + 1 + 1 = 4，所以是 43。</div>':''
-function story(){const [a,b]=q();return `<div class="story"><p>小飞船收集了 <b>${a}</b> 颗星星，又收集了 <b>${b}</b> 颗。现在一共有多少颗星星？</p><svg aria-hidden="true" class="art" viewBox="0 0 300 245"><use href="#flight"/></svg></div>`}
+function story(){const [a,b]=q();return `<div class="story"><p>小飞船收集了 <span class="phrase"><b>${a}</b> 颗星星，</span>又收集了 <span class="phrase"><b>${b}</b> 颗。</span>现在一共有多少颗<span class="phrase">星星？</span></p><svg aria-hidden="true" class="art" viewBox="0 0 300 245"><use href="#flight"/></svg></div>`}
 function equation(){const [a,b]=q();return `<div class="equation">${a} <span class="op">+</span> ${b} <span class="op">=</span>
  <input id="answer" aria-label="我的答案" placeholder="?" inputmode="numeric" autocomplete="off" maxlength="3" enterkeyhint="done" ${phase==='ready'?'':'readonly'}></div>`}
-function steps(){const [a,b]=q();return `<div class="steps"><p>${a%10} + ${b%10} = ${a%10+b%10}，个位写 ${(a+b)%10}，向十位进 1。</p><p>${Math.floor(a/10)} + ${Math.floor(b/10)} + 1 = ${Math.floor((a+b)/10)}，所以 ${a} + ${b} = ${a+b}。</p></div>`}
+function steps(){
+ if(missing)return '<p>这道题暂时没有解题步骤，可以问小芽。</p>'
+ const [a,b]=q();return `<div class="steps"><p>${a%10} + ${b%10} = ${a%10+b%10}，个位写 ${(a+b)%10}，向十位进 1。</p><p>${Math.floor(a/10)} + ${Math.floor(b/10)} + 1 = ${Math.floor((a+b)/10)}，所以 ${a} + ${b} = ${a+b}。</p></div>`}
 function feedback(){
  if(phase==='correct')return `<div class="feedback" tabindex="-1"><b class="row">${ic('check')}<span>答对了！</span></b>${steps()}</div>`
  if(phase!=='wrong')return ''
@@ -285,11 +308,12 @@ function feedback(){
  <p>${number()} · 你填了 ${draft.trim()}。小芽会给你提示。</p>
  <button type="button" data-act="steps" aria-expanded="${revealed}">${revealed?'收起':'看'}步骤${ic('down')}</button>${revealed?steps():''}</div>`
 }
-function actions(){return `<div id="error" role="alert"></div><div class="actions">
- <button type="button" class="link" data-act="help">${ic(graded()?'messages':'lamp')}${graded()?'问小芽':'给我提示'}</button>
+function actions(){return `<div id="error" role="alert">${warning?`<p class="status">${warning}</p>`:''}</div><div class="actions">
+ <button type="button" class="link" data-act="help">${variant==='A'?`<span class="mobile-buddy">${art('buddy',33)}</span>`:''}${ic(graded()?'messages':'lamp')}${graded()?'问小芽':'给我提示'}</button>
  ${graded()?`<button type="button" class="primary" data-act="next">继续下一题${ic('arrow')}</button>`:
  `<button class="primary" ${phase==='wait'?'disabled>正在提交…':`>提交答案${ic('enter')}`}</button>`}</div>`}
 function tutor(){return `<aside class="companion" aria-label="本题答疑">
+ <div class="sr" role="status"></div>
  <button class="back" data-act="back">${ic('left')}返回练习</button>
  <div class="row tutor-title">${art('buddy',59)}<div><h2>小芽 Tutor</h2><p>${number()} · ${stem()}</p></div></div>
  <div class="chat" role="region" aria-label="本题对话" tabindex="0"></div>
@@ -300,10 +324,12 @@ function chat(){
  log.innerHTML=variant==='C'?'':'<div class="bubble"><strong>你好，我是小芽！</strong>我们一起帮小飞船数星星吧。你想先自己算，还是听一点提示？</div>'
  for(const m of messages){const item=document.createElement('p');item.className='bubble '+(m.mine?'mine':'');item.textContent=m.text;log.append(item)}
  if(busy){const state=document.createElement('p');state.className='reply-state';state.textContent=messages.at(-1).text?'小芽正在回复…':'小芽正在想…';log.append(state)}
+ if(retry)log.insertAdjacentHTML('beforeend','<p class="status">回复失败，请重试。</p><button class="retry" data-act="retry">重新提问</button>')
  log.scrollTop=log.scrollHeight
  document.querySelectorAll('.companion .footer button').forEach(b=>b.disabled=busy)
 }
 function ask(text='',auto=false){
+ retry=null
  clearTimeout(replyTimer)
  if(busy)messages.pop()
  if(text)messages.push({text,mine:true})
@@ -314,13 +340,16 @@ function ask(text='',auto=false){
  else if(/检|对不对|验/.test(text))reply=`用你的结果减去 ${b}，看看能不能回到 ${a}。`
  else if(/十位|接着|下一步/.test(text))reply=`把十位的 ${Math.floor(a/10)} 和 ${Math.floor(b/10)} 加起来，还要加上个位送来的几个十？`
  else if(messages.length>2)reply=`换个办法：从 ${b} 里拿出 ${10-x}，先把 ${a} 凑成整十数。现在还要加多少？`
+ const fail=mode==='回复失败'
+ if(mode==='备用提示'||fail){reply='备用提示：先把相同数位对齐，从个位开始算。';useMode()}
  const current={text:''};messages.push(current);busy=true;chat();tell('小芽正在想')
  $('.chat')?.lastElementChild.classList.add('enter')
  function stream(){
+  if(fail){messages.pop();busy=false;retry={text,auto};chat();tell('回复失败，请重试。');return}
   current.text=reply.slice(0,current.text.length+3)
   if(current.text===reply){busy=false;chat();tell('小芽回复：'+reply);return}
   const entry=$('.reply-state')?.previousElementSibling
-  if(entry){entry.textContent=current.text;$('.reply-state').textContent='小芽正在回复…';$('.chat').scrollTop=$('.chat').scrollHeight}
+  if(entry){if(!entry.textContent)entry.classList.add('enter');entry.textContent=current.text;$('.reply-state').textContent='小芽正在回复…';$('.chat').scrollTop=$('.chat').scrollHeight}
   replyTimer=setTimeout(stream,65)
  }
  replyTimer=setTimeout(stream,420)
@@ -328,7 +357,7 @@ function ask(text='',auto=false){
 function help(){
  if(narrow.matches||variant==='B'){$('#panel').append($('.companion'));$('#panel').showModal();$('.back').focus();chat()}
  else $('#question').focus()
- if(!graded()&&!busy&&messages.length===0)ask()
+ if(!graded()&&!busy&&messages.length===0&&!retry)ask()
 }
 $('#panel').addEventListener('close',()=>{if($('#panel .companion'))$('.desk').append($('.companion'));$('[data-act=help]')?.focus()})
 narrow.addEventListener('change',()=>{if($('#panel').open)$('#panel').close()})
@@ -352,7 +381,8 @@ function render(focus){
  chat()
  if($('#panel').open)$('.back').focus();else if(focus) $(focus)?.focus()
 }
-function load(next){
+function load(next,expired=false){
+ warning=expired?'这道题已过期，已重新获取题目和进度。':'';missing=false;retry=null
  clearTimeout(replyTimer);messages=[];busy=false;question='';revealed=false
  phase='loading';draft='';opened=false;render();tell('正在取题')
  setTimeout(()=>{phase='ready';if(page!=='practice')return;render(next?'#answer':null);$('.sheet').classList.add('enter');tell(`${number()}，${stem()}`)},350)
@@ -366,8 +396,14 @@ document.addEventListener('submit',e=>{
  }
  if(e.target.id!=='solve'||phase!=='ready')return
  if(!/^\d+$/.test(draft.trim())){ $('#error').innerHTML='<p class="status">请在方框里填入数字。</p>';$('#answer').focus();return }
- phase='wait';render();tell('正在提交')
+ warning='';phase='wait';render('#answer');tell('正在提交')
  setTimeout(()=>{
+  if(mode==='提交失败'){
+   useMode();phase='ready';warning='没能提交，答案还在。请重新提交。'
+   if(page==='practice')render('#answer');tell(warning);return
+  }
+  if(mode==='题目过期'){useMode();index++;load(true,true);return}
+  if(mode==='旧题无步骤'){useMode();missing=true}
   phase=Number(draft)===q()[0]+q()[1]?'correct':'wrong'
   score=Math.min(100,Math.max(0,score+(phase==='correct'?5:-3)))
   if(page==='practice'){render('.feedback');$('.feedback').classList.add('enter');tell(phase==='correct'?'答对了！':'答错了，看看个位。')}
@@ -376,14 +412,17 @@ document.addEventListener('submit',e=>{
 })
 document.addEventListener('click',e=>{
  const button=e.target.closest('button');if(!button)return
+ if(button.dataset.mode){mode=button.dataset.mode;$('#options').close();switcher();$('.modes').focus();return}
  if(button.dataset.move){move(+button.dataset.move);return}
  if(button.dataset.page){navigate(button.dataset.page);return}
- if(button.dataset.font){font=button.dataset.font;document.documentElement.style.setProperty('--body',{'小':'.92rem','标准':'1rem','大':'1.25rem'}[font]);$('#options').close();if(page==='settings')render(`[data-font="${font}"]`);return}
+ if(button.dataset.font){font=button.dataset.font;document.documentElement.style.setProperty('--body',{'小':'.88rem','标准':'1rem','大':'1.25rem'}[font]);$('#options').close();if(page==='settings')render(`[data-font="${font}"]`);return}
  if(button.dataset.key&&phase==='ready'){
   const key=button.dataset.key;draft=key==='清空'?'':key==='退格'?draft.slice(0,-1):(draft+key).slice(0,3);$('#answer').value=draft;tell(draft||'已清空');return
  }
  if(button.dataset.ask){ask(button.dataset.ask);$('#question').focus()}
  switch(button.dataset.act){
+ case 'modes':scenario();break
+ case 'retry':if(retry.text)messages.pop();ask(retry.text,retry.auto);$('#question').focus();break
  case 'account':case 'font':menu(button.dataset.act);break
  case 'close':$('#options').close();break
  case 'immersive':immersive=!immersive;navigate('practice');break
