@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
+import BrandMark from './components/BrandMark.vue'
 import GuideApp from './GuideApp.vue'
 import { learnerAccount, loadLearnerAccount } from './auth'
 import { applyFontScale, FONT_OPTIONS, loadFontScale, type FontScale } from './fontScale'
@@ -32,10 +33,12 @@ const NAV: NavItem[] = [
 const view = ref<ViewId>('practice')
 /**
  * 沉浸模式（#13 D3）：`?immersive=1` 直接进录屏视图，隐掉导航与练习页的两块摘要
- * （例题讲解、看板摘要），只留题面/作答/反馈/Tutor 对话。仍以 URL 为准、不落
- * localStorage；账号菜单可切换，切换时同步 URL。
+ * （例题讲解、看板摘要），只留题面/作答/反馈/Tutor 对话。
+ *
+ * 只读 URL、不落 localStorage、设置页不加开关：这是给一次录屏用的镜头角度，
+ * 不是学习者要长期维护的偏好；默认不带参数即原样，学习者默认视图完全不变。
  */
-const immersive = ref(new URLSearchParams(window.location.search).get('immersive') === '1')
+const immersive = new URLSearchParams(window.location.search).get('immersive') === '1'
 const fontScale = ref<FontScale>(loadFontScale())
 const learnerId = getLearnerId()
 const appMode = ref<'learner' | 'guide'>('learner')
@@ -46,6 +49,7 @@ const fontMenuOpen = ref(false)
 const accountMenuOpen = ref(false)
 const fontMenuEl = ref<HTMLElement | null>(null)
 const accountMenuEl = ref<HTMLElement | null>(null)
+const contentEl = ref<HTMLElement | null>(null)
 
 onMounted(() => {
   applyFontScale(fontScale.value)
@@ -83,15 +87,28 @@ function onDocumentKeyDown(event: KeyboardEvent): void {
 }
 
 function setFont(scale: FontScale): void {
+  const fromMenu = fontMenuOpen.value
   fontScale.value = scale
   applyFontScale(scale)
   fontMenuOpen.value = false
+  if (fromMenu) {
+    void nextTick(() => fontMenuEl.value?.querySelector<HTMLButtonElement>('.tool-btn')?.focus())
+  }
+}
+
+function focusContentHeading(): void {
+  const heading = contentEl.value?.querySelector<HTMLElement>('h1, .page-title')
+  if (heading === null || heading === undefined) return
+  if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1')
+  heading.focus()
 }
 
 function go(next: ViewId): void {
   view.value = next
   fontMenuOpen.value = false
   accountMenuOpen.value = false
+  // 切页后把焦点交给新页面标题，键盘与读屏用户不会落回 body。
+  void nextTick(focusContentHeading)
 }
 
 function toggleFontMenu(): void {
@@ -104,24 +121,13 @@ function toggleAccountMenu(): void {
   fontMenuOpen.value = false
 }
 
-function setImmersive(on: boolean): void {
-  immersive.value = on
-  if (on) view.value = 'practice'
-  accountMenuOpen.value = false
-  const url = new URL(window.location.href)
-  if (on) url.searchParams.set('immersive', '1')
-  else url.searchParams.delete('immersive')
-  try {
-    window.history.replaceState(null, '', url)
-  } catch {
-    // 某些只读环境不允许改写 URL：本次会话内仍按状态生效。
-  }
-}
-
 function openGuide(): void {
   appMode.value = 'guide'
   fontMenuOpen.value = false
   accountMenuOpen.value = false
+  void nextTick(() => {
+    document.querySelector<HTMLElement>('.guide-app .topbar button')?.focus()
+  })
 }
 </script>
 
@@ -136,19 +142,7 @@ function openGuide(): void {
           aria-label="数芽 · 返回练习"
           @click="go('practice')"
         >
-          <svg aria-hidden="true" width="39" height="39" viewBox="0 0 44 44">
-            <path fill="#068676" d="M2 17Q25 15 24 41Q1 42 2 17" />
-            <path fill="#23b48d" d="M42 11Q19 11 20 41Q44 39 42 11" />
-            <path fill="#ffd05a" d="M15 2Q28 1 23 16Q9 16 15 2" />
-            <path
-              d="m11 26 11 11 10-14"
-              fill="none"
-              stroke="white"
-              stroke-width="3"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
+          <BrandMark :size="39" />
           <span>数芽</span>
         </button>
 
@@ -168,14 +162,6 @@ function openGuide(): void {
             <span>{{ item.label }}</span>
           </button>
         </nav>
-        <button
-          v-else
-          class="btn ghost exit-immersive"
-          type="button"
-          @click="setImmersive(false)"
-        >
-          退出沉浸
-        </button>
 
         <div class="header-tools">
           <div ref="fontMenuEl" class="menu-wrap">
@@ -183,7 +169,7 @@ function openGuide(): void {
               class="tool-btn"
               type="button"
               aria-label="字号"
-              aria-haspopup="menu"
+              aria-controls="font-menu"
               :aria-expanded="fontMenuOpen"
               @click="toggleFontMenu"
             >
@@ -194,15 +180,20 @@ function openGuide(): void {
                 <path :d="ICON_PATHS.down" />
               </svg>
             </button>
-            <div v-if="fontMenuOpen" class="menu-pop" role="menu" aria-label="练习字号">
+            <div
+              v-if="fontMenuOpen"
+              id="font-menu"
+              class="menu-pop"
+              role="group"
+              aria-label="练习字号"
+            >
               <div class="menu-title">练习字号</div>
               <div class="seg" role="group" aria-label="字号">
                 <button
                   v-for="option in FONT_OPTIONS"
                   :key="option.value"
                   type="button"
-                  role="menuitemradio"
-                  :aria-checked="fontScale === option.value"
+                  :aria-pressed="fontScale === option.value"
                   :class="{ on: fontScale === option.value }"
                   @click="setFont(option.value)"
                 >
@@ -217,49 +208,45 @@ function openGuide(): void {
               class="tool-btn account-btn"
               type="button"
               :aria-label="identityLabel"
-              aria-haspopup="menu"
+              aria-controls="account-menu"
               :aria-expanded="accountMenuOpen"
               @click="toggleAccountMenu"
             >
               <span class="avatar">
-                <svg aria-hidden="true" width="26" height="26" viewBox="0 0 44 44">
-                  <path fill="#068676" d="M2 17Q25 15 24 41Q1 42 2 17" />
-                  <path fill="#23b48d" d="M42 11Q19 11 20 41Q44 39 42 11" />
-                  <path fill="#ffd05a" d="M15 2Q28 1 23 16Q9 16 15 2" />
-                </svg>
+                <BrandMark :size="26" />
               </span>
               <svg class="ic chev" aria-hidden="true" viewBox="0 0 24 24">
                 <path :d="ICON_PATHS.down" />
               </svg>
             </button>
-            <div v-if="accountMenuOpen" class="menu-pop account-pop" role="menu">
+            <div
+              v-if="accountMenuOpen"
+              id="account-menu"
+              class="menu-pop account-pop"
+              role="group"
+              aria-label="账号与入口"
+            >
               <div class="menu-title">
                 {{ identityLabel }}
                 <span class="tiny">ID：{{ shortLearnerId(learnerId) }}</span>
               </div>
-              <button type="button" role="menuitem" @click="go('settings')">
+              <button type="button" @click="go('settings')">
                 <svg class="ic" aria-hidden="true" viewBox="0 0 24 24">
                   <path :d="ICON_PATHS.settings" />
                 </svg>
                 设置
               </button>
-              <button type="button" role="menuitem" @click="go('auth')">
+              <button type="button" @click="go('auth')">
                 <svg class="ic" aria-hidden="true" viewBox="0 0 24 24">
                   <path :d="ICON_PATHS.key" />
                 </svg>
                 {{ authLabel }}
               </button>
-              <button type="button" role="menuitem" @click="openGuide">
+              <button type="button" @click="openGuide">
                 <svg class="ic" aria-hidden="true" viewBox="0 0 24 24">
                   <path :d="ICON_PATHS.guide" />
                 </svg>
                 指导者端
-              </button>
-              <button type="button" role="menuitem" @click="setImmersive(!immersive)">
-                <svg class="ic" aria-hidden="true" viewBox="0 0 24 24">
-                  <path :d="ICON_PATHS.sparkle" />
-                </svg>
-                {{ immersive ? '退出沉浸练习' : '沉浸练习' }}
               </button>
             </div>
           </div>
@@ -268,7 +255,7 @@ function openGuide(): void {
     </header>
 
     <main class="main">
-      <div class="content" :class="{ 'content-immersive': immersive }">
+      <div ref="contentEl" class="content" :class="{ 'content-immersive': immersive }">
         <PracticeView
           v-if="view === 'practice'"
           :immersive="immersive"
@@ -296,7 +283,7 @@ function openGuide(): void {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: #fff;
+  background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
 
@@ -340,7 +327,7 @@ function openGuide(): void {
   border: none;
   border-radius: 0.75rem;
   background: none;
-  color: #506265;
+  color: var(--nav-text);
   font-weight: 600;
   font-size: 1rem;
   cursor: pointer;
@@ -350,19 +337,9 @@ function openGuide(): void {
 .tool-btn:hover { background: var(--hover); }
 .nav-item.active {
   color: var(--green);
-  background: #e0f5ed;
+  background: var(--green-active);
 }
 
-.ic {
-  width: 1.3125rem;
-  height: 1.3125rem;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.85;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
 .chev { width: 1rem; height: 1rem; }
 
 .header-tools { margin-left: auto; display: flex; align-items: center; gap: 0.75rem; }
@@ -374,7 +351,7 @@ function openGuide(): void {
   width: 2.375rem;
   height: 2.375rem;
   border-radius: 50%;
-  background: #ffebbd;
+  background: var(--avatar-bg);
   display: grid;
   place-items: center;
   flex: none;
@@ -389,8 +366,8 @@ function openGuide(): void {
   padding: 0.625rem;
   border: 1px solid var(--line);
   border-radius: 1rem;
-  background: #fff;
-  box-shadow: 0 0.75rem 2rem rgba(9, 47, 56, 0.16);
+  background: var(--panel);
+  box-shadow: 0 0.75rem 2rem var(--pop-shadow);
   display: grid;
   gap: 0.375rem;
 }
