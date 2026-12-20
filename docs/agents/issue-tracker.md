@@ -15,7 +15,7 @@ The local markdown files under `.scratch/<feature-slug>/` are a **frozen histori
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue. `gh` is not installed on this machine — authenticate via `printf "protocol=https\nhost=github.com\n\n" | git credential fill` (the stored PAT works for the REST API) and POST to `https://api.github.com/repos/Yanjnc/Adaptive-Learning-MAS/issues`.
+Create a GitHub issue with `gh issue create`. Authenticate with `gh auth login` if needed.
 
 ## When a skill says "fetch the relevant ticket"
 
