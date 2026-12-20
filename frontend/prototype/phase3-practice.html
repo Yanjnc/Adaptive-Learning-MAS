@@ -1,0 +1,440 @@
+<!doctype html>
+<!-- #23 一次性评审原型：并排工作台、算式键盘、对话练习，哪种更易从反馈回到练习？?variant=A/B/C -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>数芽 · 练习页原型</title>
+<style>
+:root{--ink:#172f36;--sub:#587071;--green:#00796b;--mint:#d9f5e9;--line:#dae4de;--paper:#f6f8f4;--body:1rem;--side:clamp(24px,5vw,80px);font-family:Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:var(--paper);line-height:1.55}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+body{padding-bottom:98px}
+button,input{font:inherit;color:inherit;min-width:0}
+button{border:0;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:44px;min-width:44px;padding:0 14px;border-radius:12px;font-weight:600;transition:background .15s,color .15s,transform .12s}
+button:hover{background:#e5efea}
+button:active{transform:translateY(2px)}
+button:disabled{cursor:default;opacity:.6}
+button:focus-visible,input:focus-visible,[tabindex]:focus-visible,summary:focus-visible{outline:3px solid #2865d7;outline-offset:3px}
+:is(button,input,[tabindex]){scroll-margin-block:24px 100px}
+svg{display:block;flex:none}
+.ic{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+.row,.top,nav,.head,.actions,.meta,.example,.equation,.brand{display:flex;align-items:center}
+.row{gap:10px}.spread,.head,.actions,.meta,.example{justify-content:space-between;gap:12px}
+.muted{color:var(--sub);font-size:.92rem}.link{color:var(--green)}.link:hover{background:#e4f6ed}
+header{background:white;border-bottom:1px solid var(--line)}
+.top,main{max-width:1180px;width:calc(100% - var(--side)*2);margin:auto}
+.top{min-height:80px;gap:clamp(20px,5vw,85px)}
+.brand{gap:9px;font-size:1.46rem;font-weight:850;letter-spacing:.06em;white-space:nowrap}
+nav{gap:8px}nav button{color:#506265;padding:0 17px}
+[aria-current=page],button[aria-pressed=true]{color:var(--green);background:#e0f5ed}
+.tools{margin-left:auto;gap:12px}.tools button{padding:0 8px}
+.avatar{border-radius:50%;background:#ffebbd;width:38px;height:38px;display:grid;place-items:center}
+.head{margin:40px 0 26px;flex-wrap:wrap}
+h1{font-size:clamp(1.75rem,2.6vw,2.2rem);letter-spacing:.015em;line-height:1.35}
+.meta{gap:16px;justify-content:flex-start;color:var(--sub);flex-wrap:wrap;font-size:.94rem;margin-top:11px}
+.meta button{padding:0 5px;margin:-10px 0;font-weight:500}
+.meta .ic{width:18px}.level{gap:6px}.level:after{content:'';height:15px;border-left:1px solid #c5d1ca;margin-left:13px}
+.progress{width:195px;color:var(--sub);font-size:.95rem}
+.progress b{color:var(--green);font-size:1.15rem}
+.track{height:9px;background:#dfe8e2;border-radius:10px;margin-top:8px;overflow:hidden}
+.track div{background:#18a889;height:100%;border-radius:inherit;transition:width .24s}
+.desk{display:grid;grid-template-columns:minmax(0,1fr) minmax(330px,32%);gap:24px;align-items:stretch}
+.sheet,.companion{border-radius:26px;min-width:0;border:1px solid var(--line)}
+.sheet{background:white;box-shadow:0 5px 0 #e8eee8;display:flex;flex-direction:column;position:relative;isolation:isolate;--pad:clamp(26px,3vw,46px);padding:26px var(--pad) 0;min-height:495px}
+.example{font-weight:700;color:var(--green);font-size:1.05rem}.example button{font-size:.96rem;margin-right:-10px}
+.label{display:inline-flex;align-items:center;gap:9px}.label:before{content:'';height:18px;width:5px;border-radius:4px;background:#0dab8b}
+.worked{margin:12px 0 6px;background:#fff7dd;border-radius:15px;padding:18px 22px;font-size:var(--body);animation:enter .16s ease-out}
+.worked b{display:block;font-size:1.15em;margin-bottom:4px}
+.story{display:flex;align-items:center;position:relative;margin:14px 0 0;min-height:176px}
+.story p{font-size:calc(var(--body)*1.45);font-weight:600;line-height:1.85;width:63%;letter-spacing:.015em;text-wrap:pretty}
+.story b{font-family:Arial,sans-serif;color:var(--green);font-size:1.14em}
+.art{position:absolute;right:calc(var(--pad)*-.74);width:44%;max-height:255px;pointer-events:none;z-index:-1}
+.equation{gap:.42em;font:700 clamp(42px,4.1vw,62px)/1.2 'Trebuchet MS',Arial,sans-serif;letter-spacing:-.025em;margin:24px 0 40px;flex-wrap:wrap}
+.op{color:#617574;font-weight:500;font-size:.83em}
+#answer{font:inherit;letter-spacing:inherit;width:2.12em;height:1.54em;padding:0 .06em;text-align:center;border:2px solid #339d89;border-radius:17px;background:#f2fcf8;color:var(--green);box-shadow:0 3px 0 #c6ecdf;caret-color:var(--green)}
+#answer::placeholder{color:#71ada0;font-size:.84em}
+#answer[readonly]{border-color:#bdcec8;box-shadow:none;background:#f4f7f5;color:var(--ink)}
+.actions{border-top:1px solid #e2eae4;padding:23px 0 27px;margin-top:auto;flex-wrap:wrap}
+.actions .link{margin-left:-10px;font-size:var(--body)}
+.primary{font-size:calc(var(--body)*1.07);border-radius:15px;color:white;background:var(--green);box-shadow:0 4px 0 #005c51;padding:0 28px;min-height:54px;gap:15px;min-width:185px}
+.primary:hover{background:#008976}.primary:active{box-shadow:0 1px 0 #005c51}
+.feedback{font-size:var(--body);background:#e5f8eb;color:#155c41;padding:16px 22px;margin:-12px 0 18px;border-radius:16px}
+.A .feedback:not(.wrong){background:#fffef8;border:1px solid #e9e1bb;color:var(--ink)}
+.feedback b{font-size:1.2em}.steps{margin-top:8px;line-height:1.8}.status{color:#9b4306;margin-bottom:14px}
+.companion{background:#e7f5f0;border-color:#cce7dd;display:flex;flex-direction:column;gap:20px;padding:24px}
+.companion h2{font-size:1.25rem}
+.story p{width:60%}.story b{white-space:nowrap}
+.sheet form{flex:1;display:flex;flex-direction:column}
+.feedback.wrong{background:#fff2df;color:#884009}
+.wrong button{background:#fffbf4;margin:8px 0 0;padding:0 12px}
+.feedback .row{gap:8px}.feedback .ic{stroke-width:2.6}
+.tutor-title{gap:13px}.tutor-title p{color:#41645c;font-size:.92rem;margin-top:3px}
+.chat{overflow:auto;overflow-wrap:anywhere;flex:1 1 190px;min-height:150px;scrollbar-width:thin;font-size:var(--body);padding:1px 4px 4px 1px}
+.bubble{background:white;padding:15px 18px;line-height:1.8;border-radius:4px 18px 18px;margin:0 10px 14px 0;box-shadow:0 2px 2px #164c4010}
+.bubble.mine{margin:14px 0 14px 30px;background:#126d61;color:white;border-radius:18px 4px 18px 18px;width:fit-content;margin-left:auto;max-width:88%}
+.chat .bubble:last-child{margin-bottom:0}.bubble strong{display:block;margin-bottom:4px}
+.prompts{display:flex;gap:9px;flex-wrap:wrap}.prompts button{font-size:calc(var(--body)*.92);background:#f6fffb;border:1px solid #a9d7c8;color:#07695f;border-radius:25px;padding:0 14px;gap:6px}
+.prompts button:hover{background:white;border-color:var(--green)}
+.compose{background:white;border-radius:17px;border:1px solid #b9d7cd;padding:7px;display:flex;align-items:center;gap:4px}
+.compose input{font-size:max(16px,var(--body));background:transparent;border:0;padding:4px 6px 4px 9px;width:100%;height:44px;border-radius:10px}
+.compose button{color:white;background:var(--green);padding:0}
+.companion .footer{display:grid;gap:14px}.receiving:after{content:'…';color:var(--green)}
+.reply-state{font-size:.9rem;color:#356554}
+.back{display:none}
+dialog{border:none;color:inherit;border-radius:25px;padding:0;max-width:min(440px,94vw);max-height:92dvh;overscroll-behavior:contain}
+dialog::backdrop{background:#092f3861}
+#panel{width:min(100%,560px);max-width:100%;margin:auto auto 0;border-radius:26px 26px 0 0}
+#panel .companion{display:flex;max-height:92dvh;height:min(610px,92dvh);padding:12px 20px max(20px,env(safe-area-inset-bottom));gap:12px;border-radius:26px 26px 0 0;overflow:auto}
+#panel .back{display:inline-flex;align-self:flex-start;margin-left:-10px;color:var(--green)}
+body:has(dialog[open]){overflow:hidden}
+@media(max-width:1050px){:root{--side:24px}.desk{gap:16px;grid-template-columns:minmax(0,1fr) 310px}.companion{padding:18px}.top{gap:20px}nav button{padding:0 12px}.story p{font-size:calc(var(--body)*1.3)}}
+@media(max-width:880px){
+ .desk{display:block}.desk .companion{display:none}.sheet{min-height:0}.top{gap:10px;flex-wrap:wrap;padding-top:10px}.tools{gap:0}
+ nav{order:3;width:100%;padding:0 0 8px;gap:0;justify-content:space-between}nav button{padding:0 8px;font-size:.9rem;gap:6px}
+ .head{margin:26px 0 18px}.story{min-height:160px}.art{max-height:215px}.equation{font-size:clamp(38px,7.8vw,55px)}
+}
+@media(max-width:580px){
+ :root{--side:16px}.top{padding-top:6px;gap:4px}.tools button{gap:4px}.brand{font-size:1.2rem}.brand svg{width:33px}.avatar{width:34px;height:34px}
+ nav button{font-size:.86rem;gap:5px;padding:0 7px}nav .ic{height:17px;width:17px}nav{padding-bottom:6px}
+ .head{margin:20px 0 16px;gap:6px;position:relative}.head h1{font-size:1.38rem}.meta{font-size:calc(var(--body)*.82);gap:6px;margin-top:10px}
+ .meta .ic{width:16px}.meta button{gap:4px}.level:after{margin-left:6px}
+ .progress{width:90px;font-size:.8rem;align-self:flex-start}.progress b{font-size:.93rem}.track{margin-top:4px;height:6px}
+ .sheet{--pad:19px;padding-top:12px;border-radius:20px}.example{font-size:.96rem}.example button{font-size:.89rem}
+ .story{margin-top:6px;min-height:130px}.story p{font-size:calc(var(--body)*1.12);line-height:1.75;width:66%}.art{width:42%;right:-16px}
+ .equation{margin:24px 0 28px;gap:.34em;font-size:clamp(31px,9.5vw,47px);justify-content:center}
+ #answer{border-radius:13px}.actions{padding:16px 0 20px;gap:6px}.actions .link{font-size:var(--body);gap:5px;padding:0 8px}
+ .primary{min-width:0;flex:1;padding:0 10px;gap:8px;min-height:50px}.feedback{font-size:var(--body);padding:12px 14px;margin:0 0 14px}
+ .worked{padding:12px;margin:8px 0}.switcher{bottom:8px}body:has(input:focus) .switcher{display:none}
+}
+@media(max-width:370px){:root{--side:10px}nav button{padding:0 6px}nav .ic{display:none}.sheet{--pad:14px}.art{right:-10px}.progress{width:78px}.actions .primary .ic{display:none}.actions .link{margin-left:0}.story p{width:64%}}
+@media(max-height:530px){.switcher{display:none}#panel .companion{height:100dvh;max-height:100dvh;gap:8px;padding-block:4px}#panel{max-height:100dvh}#panel .prompts,#panel .tutor-title svg{display:none}#panel .tutor-title>div{display:flex;flex-wrap:wrap;gap:12px;align-items:center}#panel .chat{min-height:72px}}
+.switcher{position:fixed;z-index:4;bottom:16px;left:50%;transform:translateX(-50%);background:#20343a;color:white;border-radius:30px;box-shadow:0 5px 20px #132d3329;display:flex;align-items:center;padding:2px 4px;white-space:nowrap;font-size:14px}
+.switcher button{border-radius:50%;padding:0}.switcher button:hover{background:#ffffff26}.switcher span{padding:0 10px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.enter{animation:enter .22s ease-out both}
+@keyframes enter{from{opacity:.3;transform:translateY(8px)}to{opacity:1;transform:none}}
+.switcher .modes{color:#c9e2dc;padding:0 10px;gap:6px;font-size:13px;border-radius:24px}
+.modes .ic{width:16px;height:16px}.switcher .modes[aria-pressed=true]{background:#f9df9e;color:#583400}
+.switcher .modes:after{content:'';border-left:1px solid #ffffff45;height:15px;margin-left:4px}
+.switcher span{min-width:116px;text-align:center}
+.story .phrase{white-space:nowrap}.chat .bubble:empty{display:none}
+.chat .retry{background:white;color:var(--green);margin:6px 0}
+.feedback:not(.wrong) .ic{background:#13845d;color:white;border-radius:50%;width:27px;height:27px;padding:4px}
+.feedback.enter:not(.wrong) .ic{animation:pop .24s ease-out}
+@keyframes pop{0%{transform:scale(.6)}65%{transform:scale(1.18)}100%{transform:scale(1)}}
+.mobile-buddy{display:none}.A .sheet{overflow:clip}.A .art{max-width:310px}
+.A .story{margin-top:22px}.A .equation{margin-top:20px}
+@media(max-width:880px){.A .actions .link>.ic{display:none}.mobile-buddy{display:flex}.A .story{margin-top:10px}.A .actions .link{padding-left:4px}}
+@media(max-width:580px){.A .story{min-height:148px;margin:16px 0 0}.A .story p{line-height:1.8;width:62%}.A .art{width:47%;right:-20px}.A .equation{margin:20px 0 32px}.A .actions{padding:18px 0 22px}.A .actions .link{padding-left:6px}}
+@media(max-width:370px){.A .art{right:-13px;width:44%}.A .actions .link{padding:0 4px}.mobile-buddy svg{width:26px}.A .actions{gap:3px}}
+@media(max-height:780px){.switcher{position:sticky;bottom:8px;width:max-content;left:auto;transform:none;margin:12px auto 0}body{padding-bottom:10px}}
+.A .feedback:not(.wrong){background:#fffef8;border:1px solid #e9e1bb;color:var(--ink)}
+#options{padding:22px;min-width:min(335px,92vw)}#options .row{margin-bottom:12px}
+#options h2{font-size:1.15rem}#options>button{width:100%;justify-content:flex-start}
+.other{max-width:680px;margin:42px auto;display:grid;gap:20px;font-size:var(--body)}.other .primary{justify-self:start}
+.other h1{font-size:1.65rem}.other button[aria-pressed]{border:1px solid var(--line)}
+.B{max-width:1020px}.B .desk{display:block}.B .desk .companion{display:none}
+.B .sheet{display:grid;grid-template-columns:minmax(0,1fr) 36%;padding:0;overflow:hidden;gap:0;background:#fff;border-radius:24px}
+.B .problem{padding:22px var(--pad);display:flex;flex-direction:column;justify-content:space-between;min-width:0}
+.B .story{margin:12px 0;min-height:140px}.B .equation{font-size:clamp(36px,3.7vw,56px);justify-content:center;margin:28px 0}
+.pad{background:#e5f1ee;display:flex;flex-direction:column;padding:24px;justify-content:center;gap:16px}
+.digits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.digits button{background:white;box-shadow:0 3px 0 #c1d8cf;font-size:1.5rem;min-height:62px}.digits button:hover{background:#f5fcf9}
+.pad .actions{padding:0;flex-direction:column-reverse;align-items:stretch;border:none;margin:0}.pad .actions .link{margin:0}
+.pad .feedback{margin:0}.pad .primary{min-width:0;padding:0 10px}.pad h2{font-size:1rem;font-weight:600;color:#45605d}
+.C{max-width:830px}.C .head{margin:22px 0 16px}.C h1{font-size:1.5rem}.C .desk{display:flex;flex-direction:column;gap:0}
+.C .sheet,.C .companion{border:0;box-shadow:none;padding:0;border-radius:0;background:none;min-height:0}
+.C .story{min-height:120px;background:white;border:1px solid var(--line);margin:0 0 0 68px;border-radius:4px 22px 22px;padding:14px 22px}
+.C .story p{font-size:calc(var(--body)*1.18);width:72%}.C .art{width:26%;max-height:125px;right:10px;z-index:0}
+.C .speaker{gap:10px;margin:0 0 8px}.C .speaker h2{font-size:1.12rem}.C .example{margin-left:auto;gap:18px}
+.C .equation{font-size:clamp(34px,3vw,44px);margin:18px 0 12px;justify-content:flex-end}
+.C .actions{padding:12px 0 18px;justify-content:flex-end;gap:28px;border:0}
+.C .feedback{margin:10px 0 0 68px}.C .companion{border-top:1px solid #cadbd3;gap:12px;padding-top:12px}
+.C .tutor-title svg{width:36px;height:36px}.C .tutor-title h2,.C .tutor-title p{display:inline;font-size:1rem;margin-right:10px}
+.C .chat{min-height:0;flex:0 1 auto;max-height:215px;margin-left:48px}.C .chat:empty{display:none}
+.C .footer{margin-left:48px;grid-template-columns:auto minmax(0,1fr)}.C .compose{padding:4px}
+@media(max-width:880px){
+ .B .sheet{display:flex}.B .story{min-height:110px;margin:0}.B .problem{padding:12px var(--pad) 4px}.B .equation{font-size:clamp(31px,9vw,47px);margin:16px 0 20px}
+ .pad{padding:16px var(--pad);gap:12px}.pad h2{display:none}.digits{gap:9px}.digits button{min-height:44px;font-size:1.2rem}.pad .actions{flex-direction:row}
+ .B .head{margin:12px 0}.B .art{max-height:140px}.B .story p{font-size:calc(var(--body)*1.05)}.pad #error:empty{display:none}
+ .C .desk{display:block}.C .speaker{gap:5px}.C .speaker h2{font-size:1rem}.C .speaker svg:not(.ic){width:38px;height:38px}.C .example{gap:6px}
+ .C .story{margin:8px 0 0;padding:16px 14px}.C .story p{width:65%;font-size:calc(var(--body)*1.1)}.C .art{width:36%;right:0}.C .feedback{margin-left:0}
+ .C .equation{font-size:clamp(30px,8vw,40px);background:#dff4e9;padding:14px;align-self:flex-end;border-radius:20px 4px 20px 20px}.C .actions{gap:12px}
+}
+@media(max-width:370px){.progress{width:80px}.progress .row{gap:2px;font-size:calc(var(--body)*.76)}.C .speaker h2{display:none}.C .head h1{font-size:calc(var(--body)*1.3)}.pad .primary{padding:0 4px}.C .equation{padding:10px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}button:active{transform:none}}
+</style>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+ <symbol id="sprout" viewBox="0 0 44 44">
+  <path fill="#068676" d="M2 17Q25 15 24 41Q1 42 2 17"/><path fill="#23b48d" d="M42 11Q19 11 20 41Q44 39 42 11"/>
+  <path fill="#ffd05a" d="M15 2Q28 1 23 16Q9 16 15 2"/><path d="m11 26 11 11 10-14" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+ </symbol>
+ <symbol id="buddy" viewBox="0 0 70 70">
+  <circle cx="35" cy="37" r="32" fill="#c8ebde"/>
+  <path fill="#009980" d="M35 27Q13 22 16 4Q36 5 35 27"/><path fill="#5db74b" d="M35 26Q34 2 58 2Q59 23 35 26"/>
+  <path d="M35 30V19L47 11M35 24 25 13" fill="none" stroke="#057959" stroke-width="3" stroke-linecap="round"/>
+  <rect x="4" y="34" width="62" height="17" rx="8" fill="#ffab47"/>
+  <rect x="9" y="21" width="52" height="41" rx="19" fill="#fff" stroke="#0a8b79" stroke-width="2"/>
+  <rect x="15" y="28" width="40" height="27" rx="13" fill="#164b50"/>
+  <path stroke="white" stroke-width="4" stroke-linecap="round" d="M26 37v4m18-4v4"/>
+  <path d="M31 46q4 5 8 0" stroke="#9bf7d0" fill="none" stroke-width="2.4" stroke-linecap="round"/>
+ </symbol>
+ <symbol id="flight" viewBox="0 0 300 245">
+  <defs>
+   <linearGradient id="space" x2=".9" y2="1"><stop stop-color="#f1fbf7"/><stop offset="1" stop-color="#d4f4ef"/></linearGradient>
+   <linearGradient id="hull" x2="1" y2="0"><stop stop-color="#effbfa"/><stop offset=".44" stop-color="white"/><stop offset="1" stop-color="#b9dedc"/></linearGradient>
+   <path id="star" d="M0-14Q3-3 13 0Q3 3 0 14Q-3 3-13 0Q-3-3 0-14Z"/>
+  </defs>
+  <path d="M54 130C50 68 126 22 181 34S281 87 271 157S180 235 124 214S58 190 54 130" fill="url(#space)"/>
+  <path d="M45 112C-40 212 128 163 232 83S246 6 191 23" stroke="#98cfc7" stroke-width="1.6" stroke-dasharray="5 6" fill="none"/>
+  <g transform="translate(84 61) rotate(-23)"><circle r="26" fill="#fdcb63"/><path d="M-25 6Q4 15 26 4A26 26 0 0 1-25 6" fill="#f3a442"/><path d="M-26-5C-80 4-3 16 35 6Q56 0 26-5" stroke="#e6913f" stroke-width="5" fill="none" stroke-linecap="round"/><path d="M-10-17Q-2-21 6-19" stroke="#fff0af" stroke-width="4" fill="none" stroke-linecap="round"/></g>
+  <g fill="#ffbc32"><use href="#star" x="148" y="27"/><use href="#star" x="244" y="145"/><use href="#star" x="43" y="181"/></g>
+  <g fill="#29ae9b"><circle cx="134" cy="73" r="3"/><circle cx="245" cy="101" r="4"/><circle cx="76" cy="132" r="4"/><circle cx="194" cy="207" r="3"/><path d="M235 178h16m-8-8v16M25 78h12m-6-6v12" stroke="#27a998" stroke-width="3" stroke-linecap="round"/></g>
+  <path d="M24 218Q77 219 130 164L155 180Q75 245 24 218" fill="#b3e7df"/>
+  <path d="M56 231Q111 218 141 180" stroke="#64c9b5" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <g transform="translate(172 117) rotate(39)" stroke-linejoin="round">
+   <path fill="#ff9446" d="M-19 52Q-26 74 0 111Q23 77 18 52"/><path fill="#ffe26d" d="M-11 52Q-17 66 0 93Q14 66 11 52"/>
+   <path fill="#25525c" d="M-22 41H22L18 61Q0 67-18 61Z"/>
+   <path fill="#06887d" d="M-32-1Q-65 15-54 65L-18 33ZM32-1Q65 15 54 65L18 33Z"/>
+   <path fill="#17b498" d="M-31 9Q-49 22-54 65L-18 33Z"/>
+   <path fill="url(#hull)" stroke="#9cccca" stroke-width="1.5" d="M0-90Q-56-46-26 45Q0 54 26 45Q56-46 0-90Z"/>
+   <path fill="#ff7947" d="M0-90Q-20-75-28-48Q0-40 28-48Q19-75 0-90"/><path fill="#ff9b5e" d="M0-90Q-6-75-13-45L-28-48Q-18-77 0-90"/>
+   <path d="M-30 32Q0 43 30 32" stroke="#ff814a" stroke-width="8" fill="none"/>
+   <circle cy="-10" r="23" fill="#d3efed"/><circle cy="-12" r="21" fill="#146465"/><circle cy="-12" r="16" fill="#36b6bb"/><path d="M-10-15Q-8-23 1-23" stroke="white" stroke-width="4" fill="none" stroke-linecap="round"/>
+   <path fill="#09a389" d="M0 15Q-15 42 0 71Q15 42 0 15Z"/>
+  </g>
+ </symbol>
+</defs>
+</svg>
+<header><div class="top"></div></header>
+<main></main>
+<dialog id="panel" aria-label="小芽 Tutor"></dialog>
+<dialog id="options" aria-labelledby="menu-title"></dialog>
+<div class="switcher" aria-label="原型方案"></div>
+<div class="sr" role="status" id="notice"></div>
+<script>
+const $=s=>document.querySelector(s)
+const icons={
+ practice:'M4 16 16 4Q18 2 20 4T20 8L8 20 3 21Z M14 6l4 4M4 16l4 4',
+ analytics:'M4 19V11h3v8zM11 19V4h3v15zM18 19V8h3v11z',
+ task:'M9 5H5Q4 5 4 7v12q0 2 2 2h12q2 0 2-2V7q0-2-2-2h-3M9 3h6v4H9zM8 14l3 3 5-6',
+ messages:'M4 18Q2 16 2 12a10 9 0 1 1 7 8.6L3 22Z M8 12h.1m3.9 0h.1m3.9 0h.1',
+ down:'m6 9 6 6 6-6',right:'m9 6 6 6-6 6',left:'m15 6-6 6 6 6',
+ arrow:'M3 12h17m-7-7 7 7-7 7',enter:'M20 5v10H4m6-6-6 6 6 6',
+ level:'M4 19v-4m7 4V9m7 10V4',book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14',
+ lamp:'M9 17C9 13 5 13 5 9a7 7 0 1 1 14 0c0 4-4 4-4 8zM10 21h4',
+ check:'M4 12l5 5L20 6',font:'M2 19 8 5l6 14M4 15h8m3-4h7m-3.5 0v8',
+ send:'m5 11 7-7 7 7M12 5v15',cross:'M6 6l12 12M6 18 18 6',
+ erase:'M10 5h11v14H10l-7-7zM12 9l6 6m0-6-6 6',
+ tune:'M3 7h3m5 0h10M3 17h10m5 0h3M6 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M13 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0',
+}
+const ic=name=>`<svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`
+const art=(id,size)=>`<svg aria-hidden="true" width="${size}" height="${size}"><use href="#${id}"/></svg>`
+const url=new URL(location.href)
+const variants={A:'并排工作台',B:'算式键盘',C:'对话练习'}
+const start=new URLSearchParams(url.hash.slice(1)).get('variant')||url.searchParams.get('variant')
+let variant=Object.hasOwn(variants,start)?start:'A',page='practice',font='标准'
+let immersive=url.searchParams.get('immersive')==='1'
+const labels={practice:'练习',analytics:'学习分析',task:'任务',messages:'留言'}
+const extras={settings:'设置',account:'登录 / 注册',guide:'指导者端'}
+const questions=[[38,27],[19,13],[27,16]]
+let index=0,phase='loading',draft='',opened=false,score=68
+let revealed=false,messages=[],question='',replyTimer,busy=false
+let mode='正常',missing=false,warning='',retry=null
+const narrow=matchMedia('(max-width:880px)')
+const graded=()=>phase==='correct'||phase==='wrong'
+const q=()=>questions[index%questions.length]
+const number=()=>`第 ${index+1} 题`
+const stem=()=>`${q()[0]} + ${q()[1]} = ?`
+function tell(message){($('dialog[open] [role=status]')||$('#notice')).textContent=message}
+function switcher(){
+ $('.switcher').innerHTML=`<button data-move="-1" aria-label="上一方案">${ic('left')}</button><button class="modes" data-act="modes" aria-label="演示状态" title="演示状态" aria-pressed="${mode!=='正常'}">${ic('tune')}${mode==='正常'?'原型':mode}</button><span>${variant} · ${variants[variant]}</span><button data-move="1" aria-label="下一方案">${ic('right')}</button>`
+}
+function scenario(){
+ const options=['正常','提交失败','题目过期','旧题无步骤','回复失败','备用提示']
+ $('#options').innerHTML=`<div class="row spread"><h2 id="menu-title">演示状态</h2><button aria-label="关闭" data-act="close">${ic('cross')}</button></div><p class="muted">仅模拟下一次提交或小芽回复。</p>${options.map(v=>`<button data-mode="${v}" aria-pressed="${mode===v}">${v}</button>`).join('')}`
+ $('#options').showModal()
+}
+function useMode(){mode='正常';switcher()}
+function move(by){
+ const keys=Object.keys(variants);variant=keys[(keys.indexOf(variant)+by+3)%3]
+ // file: 下部分浏览器禁止改写查询串，用片段保留免安装试用时的方案。
+ url.searchParams.set('variant',variant);url.hash=''
+ try{history.replaceState(null,'',url)}catch{history.replaceState(null,'',`#variant=${variant}`)}
+ page='practice';header();switcher();render();$(`[data-move="${by}"]`).focus();tell(`${variant}，${variants[variant]}。${number()}，${stem()}`)
+}
+document.addEventListener('keydown',e=>{
+ if(e.altKey||e.metaKey||e.ctrlKey||e.target.matches('input,textarea')||e.target.isContentEditable||$('dialog[open]'))return
+ if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();move(e.key==='ArrowLeft'?-1:1)}
+})
+const sizes=()=>`<div class="row">${['小','标准','大'].map(size=>`<button data-font="${size}" aria-pressed="${font===size}">${size}</button>`).join('')}</div>`
+const more=()=>Object.entries(extras).map(([id,name])=>`<button data-page="${id}">${name}</button>`).join('')
+function menu(type){
+ const fonts=type==='font'
+ $('#options').innerHTML=`<div class="row spread"><h2 id="menu-title">${fonts?'练习字号':'匿名学习者'}</h2><button aria-label="关闭" data-act="close">${ic('cross')}</button></div>${fonts?sizes():more()+`<button data-act="immersive">${immersive?'退出沉浸':'沉浸练习'}</button>`}`
+ $('#options').showModal()
+}
+function header(){
+ $('.top').innerHTML=`<div class="brand">${art('sprout',39)}数芽</div>
+ ${immersive?'<button data-act="immersive">退出沉浸</button>':`<nav>${Object.entries(labels).map(([id,label])=>`<button data-page="${id}" ${id===page?'aria-current="page"':''}>${ic(id)}${label}</button>`).join('')}</nav>`}
+ <div class="tools row"><button aria-label="字号" data-act="font">${ic('font')}${ic('down')}</button>
+ <button aria-label="匿名学习者" data-act="account"><span class="avatar">${art('sprout',26)}</span>${ic('down')}</button></div>`
+}
+function other(){
+ const content={analytics:`两位数进位加法 · 掌握度 ${score}%`,task:`林老师布置的任务：两位数进位加法 · ${number()}`,messages:'林老师：计算时别忘了检查进位。',settings:`练习字号${sizes()}`,account:'原型使用匿名身份，刷新后重置练习。',guide:'这里是指导者端入口。原型仅演示学习者练习。'}
+ return `<section class="other enter"><h1 tabindex="-1">${labels[page]||extras[page]}</h1><div>${content[page]}</div><button class="primary" data-page="practice">${page==='task'?'继续':'返回'}练习${ic('arrow')}</button></section>`
+}
+function navigate(id){
+ $('#options').close();page=id
+ if(id!=='practice'&&busy){clearTimeout(replyTimer);busy=false;messages.pop();messages.push({text:'回复已暂停，可以重新提问。'})}
+ header();render('h1')
+}
+function heading(){return `<div class="head"><div><h1 tabindex="-1">两位数进位加法</h1>
+ <div class="meta"><span class="row level">${ic('level')}难度档：${['高','低','中'][index%3]}</span><button data-page="task">${ic('task')}林老师的任务</button></div></div>
+ <div class="progress"><div class="row spread">掌握度 <b>${score}%</b></div><div class="track"><div style="width:${score}%"></div></div></div></div>`}
+function example(){return `<div class="example"><span class="label">${number()}</span>${immersive?'':`<button type="button" aria-expanded="${opened}" class="link" data-act="example">${ic('book')}${opened?'收起':'看'}例题${ic('down')}</button>`}</div>`}
+const worked=()=>opened&&!immersive?'<div class="worked"><b>28 + 15 = 43</b>个位 8 + 5 = 13，满十进一；十位 2 + 1 + 1 = 4，所以是 43。</div>':''
+function story(){const [a,b]=q();return `<div class="story"><p>小飞船收集了 <span class="phrase"><b>${a}</b> 颗星星，</span>又收集了 <span class="phrase"><b>${b}</b> 颗。</span>现在一共有多少颗<span class="phrase">星星？</span></p><svg aria-hidden="true" class="art" viewBox="0 0 300 245"><use href="#flight"/></svg></div>`}
+function equation(){const [a,b]=q();return `<div class="equation">${a} <span class="op">+</span> ${b} <span class="op">=</span>
+ <input id="answer" aria-label="我的答案" placeholder="?" inputmode="numeric" autocomplete="off" maxlength="3" enterkeyhint="done" ${phase==='ready'?'':'readonly'}></div>`}
+function steps(){
+ if(missing)return '<p>这道题暂时没有解题步骤，可以问小芽。</p>'
+ const [a,b]=q();return `<div class="steps"><p>${a%10} + ${b%10} = ${a%10+b%10}，个位写 ${(a+b)%10}，向十位进 1。</p><p>${Math.floor(a/10)} + ${Math.floor(b/10)} + 1 = ${Math.floor((a+b)/10)}，所以 ${a} + ${b} = ${a+b}。</p></div>`}
+function feedback(){
+ if(phase==='correct')return `<div class="feedback" tabindex="-1"><b class="row">${ic('check')}<span>答对了！</span></b>${steps()}</div>`
+ if(phase!=='wrong')return ''
+ return `<div class="feedback wrong" tabindex="-1"><b class="row">${ic('cross')}<span>答错了，看看个位。</span></b>
+ <p>${number()} · 你填了 ${draft.trim()}。小芽会给你提示。</p>
+ <button type="button" data-act="steps" aria-expanded="${revealed}">${revealed?'收起':'看'}步骤${ic('down')}</button>${revealed?steps():''}</div>`
+}
+function actions(){return `<div id="error" role="alert">${warning?`<p class="status">${warning}</p>`:''}</div><div class="actions">
+ <button type="button" class="link" data-act="help">${variant==='A'?`<span class="mobile-buddy">${art('buddy',33)}</span>`:''}${ic(graded()?'messages':'lamp')}${graded()?'问小芽':'给我提示'}</button>
+ ${graded()?`<button type="button" class="primary" data-act="next">继续下一题${ic('arrow')}</button>`:
+ `<button class="primary" ${phase==='wait'?'disabled>正在提交…':`>提交答案${ic('enter')}`}</button>`}</div>`}
+function tutor(){return `<aside class="companion" aria-label="本题答疑">
+ <div class="sr" role="status"></div>
+ <button class="back" data-act="back">${ic('left')}返回练习</button>
+ <div class="row tutor-title">${art('buddy',59)}<div><h2>小芽 Tutor</h2><p>${number()} · ${stem()}</p></div></div>
+ <div class="chat" role="region" aria-label="本题对话" tabindex="0"></div>
+ <div class="footer"><div class="prompts"><button data-ask="第一步怎么做？">${ic('lamp')}第一步怎么做？</button><button data-ask="怎么检查？">怎么检查？</button></div>
+ <form class="compose" id="ask"><input id="question" aria-label="向小芽提问" autocomplete="off" placeholder="有问题就问我吧…" enterkeyhint="send"><button aria-label="发送">${ic('send')}</button></form></div></aside>`}
+function chat(){
+ const log=$('.chat');if(!log)return
+ log.innerHTML=variant==='C'?'':'<div class="bubble"><strong>你好，我是小芽！</strong>我们一起帮小飞船数星星吧。你想先自己算，还是听一点提示？</div>'
+ for(const m of messages){const item=document.createElement('p');item.className='bubble '+(m.mine?'mine':'');item.textContent=m.text;log.append(item)}
+ if(busy){const state=document.createElement('p');state.className='reply-state';state.textContent=messages.at(-1).text?'小芽正在回复…':'小芽正在想…';log.append(state)}
+ if(retry)log.insertAdjacentHTML('beforeend','<p class="status">回复失败，请重试。</p><button class="retry" data-act="retry">重新提问</button>')
+ log.scrollTop=log.scrollHeight
+ document.querySelectorAll('.companion .footer button').forEach(b=>b.disabled=busy)
+}
+function ask(text='',auto=false){
+ retry=null
+ clearTimeout(replyTimer)
+ if(busy)messages.pop()
+ if(text)messages.push({text,mine:true})
+ const [a,b]=q(),x=a%10,y=b%10
+ let reply=`先把两个个位找出来，${a} 的个位是 ${x}，${b} 的个位是 ${y}。试着把它们加起来吧。`
+ if(auto)reply=`${x} 加 ${y} 满十了吗？满十时，别忘了把一个十送到十位。`
+ else if(/进|为什么|捆/.test(text))reply='想象把 10 根小棒捆成一捆。每捆就是一个十，可以放到哪里呢？'
+ else if(/检|对不对|验/.test(text))reply=`用你的结果减去 ${b}，看看能不能回到 ${a}。`
+ else if(/十位|接着|下一步/.test(text))reply=`把十位的 ${Math.floor(a/10)} 和 ${Math.floor(b/10)} 加起来，还要加上个位送来的几个十？`
+ else if(messages.length>2)reply=`换个办法：从 ${b} 里拿出 ${10-x}，先把 ${a} 凑成整十数。现在还要加多少？`
+ const fail=mode==='回复失败'
+ if(mode==='备用提示'||fail){reply='备用提示：先把相同数位对齐，从个位开始算。';useMode()}
+ const current={text:''};messages.push(current);busy=true;chat();tell('小芽正在想')
+ $('.chat')?.lastElementChild.classList.add('enter')
+ function stream(){
+  if(fail){messages.pop();busy=false;retry={text,auto};chat();tell('回复失败，请重试。');return}
+  current.text=reply.slice(0,current.text.length+3)
+  if(current.text===reply){busy=false;chat();tell('小芽回复：'+reply);return}
+  const entry=$('.reply-state')?.previousElementSibling
+  if(entry){if(!entry.textContent)entry.classList.add('enter');entry.textContent=current.text;$('.reply-state').textContent='小芽正在回复…';$('.chat').scrollTop=$('.chat').scrollHeight}
+  replyTimer=setTimeout(stream,65)
+ }
+ replyTimer=setTimeout(stream,420)
+}
+function help(){
+ if(narrow.matches||variant==='B'){$('#panel').append($('.companion'));$('#panel').showModal();$('.back').focus();chat()}
+ else $('#question').focus()
+ if(!graded()&&!busy&&messages.length===0&&!retry)ask()
+}
+$('#panel').addEventListener('close',()=>{if($('#panel .companion'))$('.desk').append($('.companion'));$('[data-act=help]')?.focus()})
+narrow.addEventListener('change',()=>{if($('#panel').open)$('#panel').close()})
+function VariantA(){return `<div class="desk"><section class="sheet">${example()}${worked()}${story()}<form id="solve">${equation()}${feedback()}${actions()}</form></section>
+ ${tutor()}</div>`}
+function VariantB(){
+ const keys=['1','2','3','4','5','6','7','8','9','清空','0','退格']
+ const keypad=`<h2>输入答案</h2><div class="digits">${keys.map(key=>`<button type="button" data-key="${key}" aria-label="${key}" ${phase==='wait'?'disabled':''}>${key==='退格'?ic('erase'):key}</button>`).join('')}</div>`
+ return `<div class="desk"><form id="solve" class="sheet"><div class="problem">${example()}${worked()}${story()}${equation()}</div><div class="pad">${graded()?feedback():keypad}${actions()}</div></form>${tutor()}</div>`
+}
+function VariantC(){return `<div class="desk"><section class="sheet"><div class="row speaker">${art('buddy',54)}<h2>小芽出题</h2>${example()}</div>${worked()}${story()}<form id="solve">${equation()}${feedback()}${actions()}</form></section>${tutor()}</div>`}
+function render(focus){
+ if($('#panel').open)$('#panel').replaceChildren()
+ $('main').className=variant
+ if(page!=='practice'){$('main').innerHTML=other();if(focus)$('h1').focus();return}
+ const layout={A:VariantA,B:VariantB,C:VariantC}[variant]
+ $('main').innerHTML=phase==='loading'?'<p class="head">正在取题…</p>':heading()+layout()
+ if($('#panel').open)$('#panel').append($('.companion'))
+ if($('#answer')) $('#answer').value=draft
+ if($('#question'))$('#question').value=question
+ chat()
+ if($('#panel').open)$('.back').focus();else if(focus) $(focus)?.focus()
+}
+function load(next,expired=false){
+ warning=expired?'这道题已过期，已重新获取题目和进度。':'';missing=false;retry=null
+ clearTimeout(replyTimer);messages=[];busy=false;question='';revealed=false
+ phase='loading';draft='';opened=false;render();tell('正在取题')
+ setTimeout(()=>{phase='ready';if(page!=='practice')return;render(next?'#answer':null);$('.sheet').classList.add('enter');tell(`${number()}，${stem()}`)},350)
+}
+document.addEventListener('input',e=>{if(e.target.id==='answer') draft=e.target.value;if(e.target.id==='question')question=e.target.value})
+document.addEventListener('submit',e=>{
+ e.preventDefault()
+ if(e.target.id==='ask'){
+  if(!busy&&question.trim()){ask(question.trim());question='';$('#question').value=''}
+  $('#question').focus();return
+ }
+ if(e.target.id!=='solve'||phase!=='ready')return
+ if(!/^\d+$/.test(draft.trim())){ $('#error').innerHTML='<p class="status">请在方框里填入数字。</p>';$('#answer').focus();return }
+ warning='';phase='wait';render('#answer');tell('正在提交')
+ setTimeout(()=>{
+  if(mode==='提交失败'){
+   useMode();phase='ready';warning='没能提交，答案还在。请重新提交。'
+   if(page==='practice')render('#answer');tell(warning);return
+  }
+  if(mode==='题目过期'){useMode();index++;load(true,true);return}
+  if(mode==='旧题无步骤'){useMode();missing=true}
+  phase=Number(draft)===q()[0]+q()[1]?'correct':'wrong'
+  score=Math.min(100,Math.max(0,score+(phase==='correct'?5:-3)))
+  if(page==='practice'){render('.feedback');$('.feedback').classList.add('enter');tell(phase==='correct'?'答对了！':'答错了，看看个位。')}
+  if(phase==='wrong')ask('',true)
+ },600)
+})
+document.addEventListener('click',e=>{
+ const button=e.target.closest('button');if(!button)return
+ if(button.dataset.mode){mode=button.dataset.mode;$('#options').close();switcher();$('.modes').focus();return}
+ if(button.dataset.move){move(+button.dataset.move);return}
+ if(button.dataset.page){navigate(button.dataset.page);return}
+ if(button.dataset.font){font=button.dataset.font;document.documentElement.style.setProperty('--body',{'小':'.88rem','标准':'1rem','大':'1.25rem'}[font]);$('#options').close();if(page==='settings')render(`[data-font="${font}"]`);return}
+ if(button.dataset.key&&phase==='ready'){
+  const key=button.dataset.key;draft=key==='清空'?'':key==='退格'?draft.slice(0,-1):(draft+key).slice(0,3);$('#answer').value=draft;tell(draft||'已清空');return
+ }
+ if(button.dataset.ask){ask(button.dataset.ask);$('#question').focus()}
+ switch(button.dataset.act){
+ case 'modes':scenario();break
+ case 'retry':if(retry.text)messages.pop();ask(retry.text,retry.auto);$('#question').focus();break
+ case 'account':case 'font':menu(button.dataset.act);break
+ case 'close':$('#options').close();break
+ case 'immersive':immersive=!immersive;navigate('practice');break
+ case 'example':opened=!opened;render('[data-act=example]');break
+ case 'steps':revealed=!revealed;render('[data-act=steps]');break
+ case 'help':help();break
+ case 'back':$('#panel').close();break
+ case 'next':index++;load(true);break
+ }
+})
+header();switcher();load(false)
+</script>
+</body>
+</html>
