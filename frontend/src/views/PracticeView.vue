@@ -13,6 +13,7 @@ import {
   type MasteryEntry,
   type Progress,
 } from '../api'
+import BuddyMark from '../components/BuddyMark.vue'
 import { ICON_PATHS } from '../icons'
 import { getLearnerId } from '../learner'
 
@@ -149,6 +150,8 @@ const tutorInput = ref<HTMLInputElement | null>(null)
 const tutorPanel = ref<HTMLElement | null>(null)
 const tutorBackBtn = ref<HTMLButtonElement | null>(null)
 const tutorTriggerEl = ref<HTMLButtonElement | null>(null)
+const sheetEl = ref<HTMLElement | null>(null)
+const summaryEl = ref<HTMLElement | null>(null)
 
 // —— 真流式（#4）：后端逐片下发，收到一片追加一片，收尾以 done 的正文为准。 ——
 /** 正在接收的这一条 Tutor 回复：渲染成历史之后的一条临时气泡，收尾后交给历史。 */
@@ -213,11 +216,16 @@ let narrowQuery: MediaQueryList | null = null
 
 watch(mobileTutorOpen, (open) => {
   document.body.classList.toggle('tutor-sheet-open', open)
+  // 手机 Tutor 是模态浮层：背景内容设为 inert，键盘与读屏不会跑到遮罩后面。
+  document.querySelector<HTMLElement>('.site-header')?.toggleAttribute('inert', open)
+  sheetEl.value?.toggleAttribute('inert', open)
+  summaryEl.value?.toggleAttribute('inert', open)
 })
 
 onBeforeUnmount(() => {
   cancelTutorRequest()
   document.body.classList.remove('tutor-sheet-open')
+  document.querySelector<HTMLElement>('.site-header')?.removeAttribute('inert')
   document.removeEventListener('keydown', onTutorKeyDown)
   narrowQuery?.removeEventListener('change', onNarrowChange)
 })
@@ -435,7 +443,7 @@ function toggleExample(): void {
 async function submitAnswer(): Promise<void> {
   // 空答案不提交；提交中、已判分或取题失败时也不重复判分。
   if (phase.value !== 'ready' || answer.value.trim() === '' || question.value === null) return
-  const answered = question.value
+  const targetQuestion = question.value
   const submitted = answer.value.trim()
   phase.value = 'submitting'
   submitError.value = ''
@@ -446,7 +454,7 @@ async function submitAnswer(): Promise<void> {
         'Content-Type': 'application/json',
         'X-Learner-Id': learnerId,
       },
-      body: JSON.stringify({ question_id: answered.id, answer: submitted }),
+      body: JSON.stringify({ question_id: targetQuestion.id, answer: submitted }),
     })
     // 这道题已经翻页（连点、双标签页、页面放着没刷新）：界面上的题过期了，
     // 不能把旧答案提交到新题——清掉答案，重取题目与进度后再答一次。
@@ -459,12 +467,12 @@ async function submitAnswer(): Promise<void> {
     if (!response.ok) throw new Error(`提交失败（${response.status}）`)
     const feedback = (await response.json()) as Feedback
     lastAnswered.value = {
-      id: answered.id,
+      id: targetQuestion.id,
       number: questionNumber.value,
-      stem: answered.stem,
+      stem: targetQuestion.stem,
       answer: submitted,
-      pointName: answered.knowledge_point.name,
-      difficulty: answered.difficulty,
+      pointName: targetQuestion.knowledge_point.name,
+      difficulty: targetQuestion.difficulty,
       correct: feedback.correct,
       solution: feedback.correct ? (feedback.solution ?? null) : null,
     }
@@ -475,13 +483,15 @@ async function submitAnswer(): Promise<void> {
     solutionMissing.value = feedback.correct && !feedback.solution
     exampleOpen.value = false
     phase.value = feedback.correct ? 'correct' : 'wrong'
+    // 掌握度与任务进度刚被更新：反馈期间就刷新页首摘要，不等继续下一题。
+    void loadProgress()
     // 后台出题位已推进，但页面仍保留刚答的题：Tutor 对准这道题，避免串题。
     cancelTutorRequest()
-    tutorQuestionId.value = answered.id
+    tutorQuestionId.value = targetQuestion.id
     await loadTutorHistory()
     // 等待历史期间学习者可能已经点了「继续下一题」：旧题的反馈与自动引导都不能再动新题。
-    if (lastAnswered.value?.id !== answered.id) return
-    if (phase.value !== 'correct' && phase.value !== 'wrong') return
+    if (lastAnswered.value?.id !== targetQuestion.id) return
+    if (!isAnswered.value) return
     await focusFeedback()
     // 答错自动请 Tutor 引导一次；答对不打扰。
     if (!feedback.correct) void askTutor('')
@@ -639,7 +649,8 @@ async function sendTutorMessage(): Promise<void> {
   if (tutorBusy.value || tutorDraft.value.trim() === '') return
   const message = tutorDraft.value
   tutorDraft.value = ''
-  await askTutor(message)
+  // 不等待整段流式结束：提问后立刻把焦点还给输入框，回复期间仍可继续键入。
+  void askTutor(message)
   await nextTick()
   tutorInput.value?.focus()
 }
@@ -655,7 +666,7 @@ async function askPrompt(text: string): Promise<void> {
 async function retryTutor(): Promise<void> {
   const failed = tutorFailedAsk.value
   if (failed === null || tutorBusy.value) return
-  await askTutor(failed.message, failed.questionId)
+  void askTutor(failed.message, failed.questionId)
   await nextTick()
   tutorInput.value?.focus()
 }
@@ -664,6 +675,8 @@ async function handleTutorHelp(): Promise<void> {
   if (narrow.value) {
     mobileTutorOpen.value = true
     await nextTick()
+    // 面板关闭时 display:none 让 scrollTop 赋值无效；打开后补一次滚到底部。
+    await scrollTutorToBottom()
     tutorBackBtn.value?.focus()
   } else {
     await nextTick()
@@ -733,7 +746,11 @@ async function scrollTutorToBottom(): Promise<void> {
     </div>
 
     <div class="desk">
-      <section class="sheet">
+      <section
+        ref="sheetEl"
+        class="sheet"
+        :class="{ enter: phase === 'ready' && lastAnswered === null }"
+      >
         <template v-if="phase === 'loading'">
           <div v-if="loadError !== ''" class="sheet-state">
             <p class="error" role="alert">{{ loadError }}</p>
@@ -868,43 +885,7 @@ async function scrollTutorToBottom(): Promise<void> {
               @click="handleTutorHelp"
             >
               <span class="mobile-buddy" aria-hidden="true">
-                <svg width="33" height="33" viewBox="0 0 70 70">
-                  <circle cx="35" cy="37" r="32" fill="#c8ebde" />
-                  <path fill="#009980" d="M35 27Q13 22 16 4Q36 5 35 27" />
-                  <path fill="#5db74b" d="M35 26Q34 2 58 2Q59 23 35 26" />
-                  <path
-                    d="M35 30V19L47 11M35 24 25 13"
-                    fill="none"
-                    stroke="#057959"
-                    stroke-width="3"
-                    stroke-linecap="round"
-                  />
-                  <rect x="4" y="34" width="62" height="17" rx="8" fill="#ffab47" />
-                  <rect
-                    x="9"
-                    y="21"
-                    width="52"
-                    height="41"
-                    rx="19"
-                    fill="#fff"
-                    stroke="#0a8b79"
-                    stroke-width="2"
-                  />
-                  <rect x="15" y="28" width="40" height="27" rx="13" fill="#164b50" />
-                  <path
-                    stroke="white"
-                    stroke-width="4"
-                    stroke-linecap="round"
-                    d="M26 37v4m18-4v4"
-                  />
-                  <path
-                    d="M31 46q4 5 8 0"
-                    stroke="#9bf7d0"
-                    fill="none"
-                    stroke-width="2.4"
-                    stroke-linecap="round"
-                  />
-                </svg>
+                <BuddyMark :size="33" />
               </span>
               <svg class="ic" aria-hidden="true" viewBox="0 0 24 24">
                 <path :d="ICON_PATHS[isAnswered ? 'messages' : 'lamp']" />
@@ -961,38 +942,7 @@ async function scrollTutorToBottom(): Promise<void> {
         </button>
 
         <div class="tutor-title">
-          <svg class="buddy" aria-hidden="true" viewBox="0 0 70 70">
-            <circle cx="35" cy="37" r="32" fill="#c8ebde" />
-            <path fill="#009980" d="M35 27Q13 22 16 4Q36 5 35 27" />
-            <path fill="#5db74b" d="M35 26Q34 2 58 2Q59 23 35 26" />
-            <path
-              d="M35 30V19L47 11M35 24 25 13"
-              fill="none"
-              stroke="#057959"
-              stroke-width="3"
-              stroke-linecap="round"
-            />
-            <rect x="4" y="34" width="62" height="17" rx="8" fill="#ffab47" />
-            <rect
-              x="9"
-              y="21"
-              width="52"
-              height="41"
-              rx="19"
-              fill="#fff"
-              stroke="#0a8b79"
-              stroke-width="2"
-            />
-            <rect x="15" y="28" width="40" height="27" rx="13" fill="#164b50" />
-            <path stroke="white" stroke-width="4" stroke-linecap="round" d="M26 37v4m18-4v4" />
-            <path
-              d="M31 46q4 5 8 0"
-              stroke="#9bf7d0"
-              fill="none"
-              stroke-width="2.4"
-              stroke-linecap="round"
-            />
-          </svg>
+          <BuddyMark class="buddy" :size="59" />
           <div class="tutor-heading">
             <h2>小芽 Tutor</h2>
             <p v-if="tutorTargetQuestion" class="tutor-target">
@@ -1104,7 +1054,7 @@ async function scrollTutorToBottom(): Promise<void> {
 
     <div v-if="mobileTutorOpen" class="sheet-backdrop" @click="closeMobileTutor()"></div>
 
-    <details v-if="!props.immersive" class="blk summary-blk">
+    <details v-if="!props.immersive" ref="summaryEl" class="blk summary-blk">
       <summary>📊 看板摘要</summary>
       <div class="blk-body">
         <template v-if="currentEntry !== null && currentMastery !== null">
@@ -1173,8 +1123,8 @@ async function scrollTutorToBottom(): Promise<void> {
 .progress-box { width: 12.1875rem; flex: none; color: var(--text2); font-size: 0.95rem; }
 .progress-top { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .progress-top b { color: var(--green); font-size: 1.15rem; }
-.track { height: 0.5625rem; background: #dfe8e2; border-radius: 999px; margin-top: 0.5rem; overflow: hidden; }
-.track > div { height: 100%; background: #18a889; border-radius: inherit; transition: width 0.24s; }
+.track { height: 0.5625rem; background: var(--green-track-bg); border-radius: 999px; margin-top: 0.5rem; overflow: hidden; }
+.track > div { height: 100%; background: var(--green-track); border-radius: inherit; transition: width 0.24s; }
 
 .desk {
   display: grid;
@@ -1184,10 +1134,10 @@ async function scrollTutorToBottom(): Promise<void> {
 }
 
 .sheet {
-  background: #fff;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 1.625rem;
-  box-shadow: 0 0.3125rem 0 #e8eee8;
+  box-shadow: 0 0.3125rem 0 var(--sheet-shadow);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1195,6 +1145,7 @@ async function scrollTutorToBottom(): Promise<void> {
   padding: 1.5rem clamp(1.25rem, 3vw, 2.5rem) 0;
   position: relative;
 }
+.sheet.enter { animation: enter 0.22s ease-out both; }
 .sheet-state {
   margin: auto 0;
   padding: 2rem 0;
@@ -1224,7 +1175,7 @@ async function scrollTutorToBottom(): Promise<void> {
   width: 0.3125rem;
   height: 1.125rem;
   border-radius: 0.25rem;
-  background: #0dab8b;
+  background: var(--green-mark);
 }
 .example-btn {
   display: inline-flex;
@@ -1241,7 +1192,7 @@ async function scrollTutorToBottom(): Promise<void> {
   cursor: pointer;
   transition: background 0.15s;
 }
-.example-btn:hover { background: #e4f6ed; }
+.example-btn:hover { background: var(--green-soft); }
 .example-btn .ic { width: 1.125rem; height: 1.125rem; }
 .chev { transition: transform 0.15s; }
 .chev.open { transform: rotate(180deg); }
@@ -1250,7 +1201,7 @@ async function scrollTutorToBottom(): Promise<void> {
   margin: 0.75rem 0 0.375rem;
   padding: 1.125rem 1.375rem;
   border-radius: 0.9375rem;
-  background: #fff7dd;
+  background: var(--tip-bg);
   font-size: var(--body);
   animation: enter 0.16s ease-out;
 }
@@ -1283,16 +1234,16 @@ async function scrollTutorToBottom(): Promise<void> {
   text-align: center;
   font: 700 2rem/1.2 'Trebuchet MS', Arial, sans-serif;
   letter-spacing: -0.025em;
-  border: 2px solid #339d89;
+  border: 2px solid var(--answer-border);
   border-radius: 1rem;
-  background: #f2fcf8;
+  background: var(--answer-bg);
   color: var(--green);
-  box-shadow: 0 3px 0 #c6ecdf;
+  box-shadow: 0 3px 0 var(--answer-shadow);
   caret-color: var(--green);
 }
-.answer-inp::placeholder { color: #71ada0; }
-.answer-inp:read-only { border-color: #bdcec8; box-shadow: none; background: #f4f7f5; color: var(--text); }
-.answer-inp:disabled { background: #f4f7f5; color: var(--text2); }
+.answer-inp::placeholder { color: var(--answer-placeholder); }
+.answer-inp:read-only { border-color: var(--answer-readonly-border); box-shadow: none; background: var(--answer-readonly-bg); color: var(--text); }
+.answer-inp:disabled { background: var(--answer-readonly-bg); color: var(--text2); }
 .answer-inp:focus { outline: 3px solid var(--focus); outline-offset: 2px; }
 
 .feedback {
@@ -1302,14 +1253,14 @@ async function scrollTutorToBottom(): Promise<void> {
   font-size: var(--body);
   animation: enter 0.16s ease-out;
 }
-.feedback.ok { background: #fffef8; border: 1px solid #e9e1bb; color: var(--text); }
-.feedback.wrong { background: #fff2df; color: #884009; }
+.feedback.ok { background: var(--feedback-ok-bg); border: 1px solid var(--feedback-ok-border); color: var(--text); }
+.feedback.wrong { background: var(--bad-bg); color: var(--bad-t); }
 .feedback:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 .fb-head { display: flex; align-items: center; gap: 0.5rem; }
 .fb-head b { font-size: 1.2em; }
 .fb-icon { display: inline-grid; place-items: center; width: 1.6875rem; height: 1.6875rem; border-radius: 50%; flex: none; }
-.fb-icon.ok { background: #13845d; color: #fff; animation: pop 0.24s ease-out; }
-.fb-icon.wrong { background: #c25b0a; color: #fff; }
+.fb-icon.ok { background: var(--fb-icon-ok); color: var(--on-primary); animation: pop 0.24s ease-out; }
+.fb-icon.wrong { background: var(--fb-icon-wrong); color: var(--on-primary); }
 .fb-icon .ic { width: 1rem; height: 1rem; stroke-width: 2.6; }
 .fb-meta { margin: 0.5rem 0 0; font-size: var(--meta2); }
 .steps { margin-top: 0.5rem; line-height: 1.8; }
@@ -1320,7 +1271,7 @@ async function scrollTutorToBottom(): Promise<void> {
 .status-line { margin: 0 0 0.75rem; color: var(--bad-t); font-size: var(--meta2); }
 
 .actions {
-  border-top: 1px solid #e2eae4;
+  border-top: 1px solid var(--actions-line);
   margin-top: auto;
   padding: 1.25rem 0 1.5rem;
   display: flex;
@@ -1342,21 +1293,21 @@ async function scrollTutorToBottom(): Promise<void> {
   border: none;
   border-radius: 0.9375rem;
   background: var(--green);
-  color: #fff;
+  color: var(--on-primary);
   font-size: calc(var(--body) * 1.07);
   font-weight: 700;
   box-shadow: 0 0.25rem 0 var(--green-strong);
   cursor: pointer;
   transition: background 0.15s, transform 0.12s;
 }
-.primary-btn:hover { background: #008976; }
+.primary-btn:hover { background: var(--green-hover); }
 .primary-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--green-strong); }
 .primary-btn:disabled { cursor: default; opacity: 0.6; }
 .primary-btn .ic { width: 1.25rem; height: 1.25rem; }
 
 .companion {
   background: var(--mint-soft);
-  border: 1px solid #cce7dd;
+  border: 1px solid var(--companion-border);
   border-radius: 1.625rem;
   display: flex;
   flex-direction: column;
@@ -1372,7 +1323,7 @@ async function scrollTutorToBottom(): Promise<void> {
 .buddy { width: 3.6875rem; height: 3.6875rem; flex: none; }
 .tutor-heading { min-width: 0; }
 .tutor-heading h2 { margin: 0; font-size: 1.25rem; line-height: 1.3; }
-.tutor-target { margin: 0.1875rem 0 0; color: #41645c; font-size: 0.92rem; overflow-wrap: anywhere; }
+.tutor-target { margin: 0.1875rem 0 0; color: var(--companion-text); font-size: 0.92rem; overflow-wrap: anywhere; }
 
 .chat {
   flex: 1 1 11.875rem;
@@ -1386,8 +1337,8 @@ async function scrollTutorToBottom(): Promise<void> {
   margin: 0 0.625rem 0.875rem 0;
   padding: 0.9375rem 1.125rem;
   border-radius: 0.25rem 1.125rem 1.125rem;
-  background: #fff;
-  box-shadow: 0 2px 2px rgba(22, 76, 64, 0.06);
+  background: var(--panel);
+  box-shadow: 0 2px 2px var(--bubble-shadow);
   font-size: var(--body);
   line-height: 1.8;
   white-space: pre-wrap;
@@ -1398,12 +1349,12 @@ async function scrollTutorToBottom(): Promise<void> {
   margin: 0.875rem 0 0.875rem auto;
   width: fit-content;
   max-width: 88%;
-  background: #126d61;
-  color: #fff;
+  background: var(--bubble-mine);
+  color: var(--on-primary);
   border-radius: 1.125rem 0.25rem 1.125rem 1.125rem;
 }
 .bubble.streaming-bubble { animation: enter 0.22s ease-out both; }
-.reply-state { margin: 0.25rem 0 0; font-size: 0.9rem; color: #356554; }
+.reply-state { margin: 0.25rem 0 0; font-size: 0.9rem; color: var(--reply-state); }
 .tutor-error { margin: 0.5rem 0 0; }
 .retry-btn { margin: 0.5rem 0 0; }
 
@@ -1420,15 +1371,15 @@ async function scrollTutorToBottom(): Promise<void> {
   gap: 0.375rem;
   min-height: 2.75rem;
   padding: 0 0.875rem;
-  border: 1px solid #a9d7c8;
+  border: 1px solid var(--prompt-border);
   border-radius: 1.5625rem;
-  background: #f6fffb;
-  color: #07695f;
+  background: var(--prompt-bg);
+  color: var(--prompt-text);
   font-size: calc(var(--body) * 0.92);
   font-weight: 600;
   cursor: pointer;
 }
-.prompt-btn:hover { background: #fff; border-color: var(--green); }
+.prompt-btn:hover { background: var(--panel); border-color: var(--green); }
 .prompt-btn:disabled { cursor: default; opacity: 0.6; }
 .prompt-btn .ic { width: 1.125rem; height: 1.125rem; }
 
@@ -1437,9 +1388,9 @@ async function scrollTutorToBottom(): Promise<void> {
   align-items: center;
   gap: 0.25rem;
   padding: 0.4375rem;
-  border: 1px solid #b9d7cd;
+  border: 1px solid var(--compose-border);
   border-radius: 1.0625rem;
-  background: #fff;
+  background: var(--panel);
 }
 .tutor-inp {
   flex: 1;
@@ -1462,10 +1413,10 @@ async function scrollTutorToBottom(): Promise<void> {
   border: none;
   border-radius: 0.75rem;
   background: var(--green);
-  color: #fff;
+  color: var(--on-primary);
   cursor: pointer;
 }
-.send-btn:hover { background: #008976; }
+.send-btn:hover { background: var(--green-hover); }
 .send-btn:disabled { cursor: default; opacity: 0.6; }
 .send-btn .ic { width: 1.25rem; height: 1.25rem; }
 
@@ -1474,7 +1425,7 @@ async function scrollTutorToBottom(): Promise<void> {
   position: fixed;
   inset: 0;
   z-index: 25;
-  background: rgba(9, 47, 56, 0.38);
+  background: var(--backdrop);
 }
 
 .summary-blk { margin-top: 1.5rem; }
@@ -1508,7 +1459,7 @@ async function scrollTutorToBottom(): Promise<void> {
     border-bottom: none;
     padding: 0.75rem 1.25rem max(1.25rem, env(safe-area-inset-bottom));
     overflow: auto;
-    box-shadow: 0 -0.625rem 1.875rem rgba(9, 47, 56, 0.2);
+    box-shadow: 0 -0.625rem 1.875rem var(--sheet-pop-shadow);
   }
   .sheet-backdrop { display: block; }
   .back-btn {
@@ -1527,7 +1478,7 @@ async function scrollTutorToBottom(): Promise<void> {
     font-size: 1rem;
     cursor: pointer;
   }
-  .back-btn:hover { background: #e4f6ed; }
+  .back-btn:hover { background: var(--green-soft); }
   .back-btn .ic { width: 1.125rem; height: 1.125rem; }
   .mobile-buddy { display: inline-flex; }
   .tutor-trigger > .ic { display: none; }

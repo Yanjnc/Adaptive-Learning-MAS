@@ -1,22 +1,28 @@
 /* 设计令牌与全局基础样式。
 
    第三阶段视觉与交互以 #23 原型方案 A「并排工作台」为准（#24）：薄荷绿主色、
-   大圆角卡片、清晰的动作层级。令牌同时服务其他学习者页与指导者端，其他页面
-   自然继承基础样式，不逐页重做（#22 实现决策 1）。儿童直接阅读面（题面/例题/
-   反馈/Tutor 对话）跟随 --kid / --body；三档字号经 html[data-fs] 切换并记在
-   localStorage，层级靠对比而非全局放大。 */
+   大圆角块、清晰的动作层级；视觉前提变更记录见 docs/adr/0003-phase3-visual-and-overlays.md。
+   令牌同时服务其他学习者页与指导者端，其他页面自然继承基础样式，不逐页重做
+   （#22 实现决策 1）。儿童直接阅读面（题面/例题/反馈/Tutor 对话）跟随 --kid /
+   --body；三档字号经 html[data-fs] 切换并记在 localStorage，层级靠对比而非全局放大。 */
 
 :root {
   --bg: #f6f8f4;
   --panel: #ffffff;
+  --on-primary: #ffffff;
   --text: #172f36;
   --text2: #587071;
   --text3: #8aa09e;
   --line: #dae4de;
   --hover: #e5efea;
   --green: #00796b;
+  --green-hover: #008976;
   --green-strong: #005c51;
-  --mint: #d9f5e9;
+  --green-soft: #e4f6ed;
+  --green-active: #e0f5ed;
+  --green-mark: #0dab8b;
+  --green-track: #18a889;
+  --green-track-bg: #dfe8e2;
   --mint-soft: #e7f5f0;
   --blue: #00796b;
   --ok-bg: #e5f8eb;
@@ -26,6 +32,32 @@
   --tip-bg: #fff7dd;
   --tip-t: #7a5a00;
   --focus: #2865d7;
+  --nav-text: #506265;
+  --avatar-bg: #ffebbd;
+  --sheet-shadow: #e8eee8;
+  --actions-line: #e2eae4;
+  --answer-border: #339d89;
+  --answer-bg: #f2fcf8;
+  --answer-shadow: #c6ecdf;
+  --answer-placeholder: #71ada0;
+  --answer-readonly-border: #bdcec8;
+  --answer-readonly-bg: #f4f7f5;
+  --feedback-ok-bg: #fffef8;
+  --feedback-ok-border: #e9e1bb;
+  --fb-icon-ok: #13845d;
+  --fb-icon-wrong: #c25b0a;
+  --companion-border: #cce7dd;
+  --companion-text: #41645c;
+  --bubble-shadow: rgba(22, 76, 64, 0.06);
+  --bubble-mine: #126d61;
+  --reply-state: #356554;
+  --prompt-border: #a9d7c8;
+  --prompt-bg: #f6fffb;
+  --prompt-text: #07695f;
+  --compose-border: #b9d7cd;
+  --backdrop: rgba(9, 47, 56, 0.38);
+  --pop-shadow: rgba(9, 47, 56, 0.16);
+  --sheet-pop-shadow: rgba(9, 47, 56, 0.2);
   --r: 0.75rem;
   --r-lg: 1.25rem;
   --meta: 0.8125rem;
@@ -44,7 +76,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: Inter, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+  font-family: 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
   line-height: 1.55;
 }
 button, input, select { font-family: inherit; }
@@ -79,7 +111,7 @@ code { font-family: ui-monospace, monospace; font-size: 0.9em; }
 .page-sub { font-size: var(--meta2); color: var(--text2); margin: -0.625rem 0 1rem; }
 
 /* —— 块（可收起 = details）—— */
-.blk { border: 1px solid var(--line); border-radius: var(--r-lg); margin: 0.75rem 0; background: #fff; }
+.blk { border: 1px solid var(--line); border-radius: var(--r-lg); margin: 0.75rem 0; background: var(--panel); }
 .blk > summary {
   list-style: none;
   padding: 0.625rem 0.875rem;
@@ -122,7 +154,7 @@ code { font-family: ui-monospace, monospace; font-size: 0.9em; }
 
 .btn {
   background: var(--green);
-  color: #fff;
+  color: var(--on-primary);
   border: none;
   border-radius: var(--r);
   padding: 0.5625rem 1rem;
@@ -132,10 +164,10 @@ code { font-family: ui-monospace, monospace; font-size: 0.9em; }
   min-height: 2.75rem;
   transition: background 0.15s, opacity 0.15s;
 }
-.btn:hover { background: #008976; }
-.btn.ghost { background: #fff; color: var(--text); border: 1px solid var(--line); }
+.btn:hover { background: var(--green-hover); }
+.btn.ghost { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
 .btn.ghost:hover { background: var(--hover); }
-.btn.danger { background: #fff; color: var(--bad-t); border: 1px solid var(--line); }
+.btn.danger { background: var(--panel); color: var(--bad-t); border: 1px solid var(--line); }
 .btn.danger:hover { background: var(--bad-bg); }
 .btn:disabled { cursor: default; opacity: 0.6; }
 /* 长得像链接的按钮（如「查看学习分析 →」）：是导航动作，用按钮才能用键盘触发。 */
@@ -163,20 +195,20 @@ code { font-family: ui-monospace, monospace; font-size: 0.9em; }
   padding: 0.5625rem 0.75rem;
   font-size: max(16px, var(--meta2));
   color: var(--text);
-  background: #fff;
+  background: var(--panel);
   min-height: 2.75rem;
 }
 .inp:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
 .inp:disabled { background: var(--bg); color: var(--text2); }
 
 .seg { display: flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
-.seg button { border: none; background: #fff; padding: 0.25rem 0.625rem; font-size: var(--meta); color: var(--text2); cursor: pointer; min-height: 2.75rem; }
+.seg button { border: none; background: var(--panel); padding: 0.25rem 0.625rem; font-size: var(--meta); color: var(--text2); cursor: pointer; min-height: 2.75rem; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.on { background: var(--hover); color: var(--text); font-weight: 600; }
 
 /* —— 掌握度条形 —— */
 .bar { height: 0.5rem; background: var(--line); border-radius: 0.25rem; position: relative; flex: 1; min-width: 5rem; }
-.bar > i { position: absolute; inset: 0 auto 0 0; background: #18a889; border-radius: 0.25rem; transition: width 0.24s; }
+.bar > i { position: absolute; inset: 0 auto 0 0; background: var(--green-track); border-radius: 0.25rem; transition: width 0.24s; }
 /* 达标线竖线：left 由各视图按条目下发的 threshold 内联绑定（#13 D1），这里只管竖线的形状 */
 .bar > .mark { position: absolute; top: -0.1875rem; bottom: -0.1875rem; width: 2px; background: var(--text3); }
 
