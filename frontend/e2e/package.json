@@ -1,0 +1,13 @@
+{
+  "name": "adaptive-math-tutor-e2e",
+  "private": true,
+  "scripts": {
+    "check24": "node check24.cjs",
+    "check24-extra": "node check24-extra.cjs",
+    "check25": "node check25.cjs",
+    "check": "node check24.cjs && node check24-extra.cjs && node check25.cjs"
+  },
+  "dependencies": {
+    "playwright": "1.66.1"
+  }
+}

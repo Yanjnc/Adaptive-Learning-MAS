@@ -7,7 +7,7 @@ Several agent **software** (WorkBuddy, Claude Code, Codex, Cursor, …) work thi
 Break these and the scheme stops working:
 
 1. One ticket → one worktree → one branch. No two tools in one worktree; no branch switching under an active checkout.
-2. Only the **integrator** writes `main`. Implementers commit only to their own `feature/<id>-<slug>` branch (naming and grandfather clause in **Conventions** below).
+2. Only the **integrator** writes `main`. Implementers commit only to their own `feature/<id>-<slug>` branch (naming and grandfather clause in **Conventions** below). Even the integrator asks the user for explicit approval before each merge or push to `main`.
 3. Only the **integrator** closes issues, and only after the merge. An implementer reports readiness; it does not close.
 4. A claim is an **assignee**, not a comment. The comment is the audit trail and the stale-clock.
 5. Progress is checkpointed as `wip(#N): …` commits. Uncommitted work is not a recovery point.
@@ -17,7 +17,7 @@ The primary checkout (the repo root) is shared, and its `main` is the only copy 
 ## Conventions
 
 - **Branch naming**: `feature/<issue-number>-<slug>`, e.g. `feature/12-mastery-report`. Historical branches use `t<number>-<slug>`, `agent/<id>-<slug>` and `codex/<name>`; do not create new ones in those shapes. **Grandfather clause**: a branch already recorded in its issue's claim comment is not renamed. The branch name is a convention, not an invariant — the invariants are one-ticket-one-worktree-one-branch and integrator-only-writes-`main`. A review must not report an already-claimed branch as a violation; raise it as a note at most.
-- **Commit messages**: Conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, …). Cross-tool checkpoint commits use `wip(#N): <what is done>` with `gates: red|green`.
+- **Commit messages**: Conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, …). Cross-tool checkpoint commits use `wip(#N): <what is done>` with `gates: red|green` on its own line. Enable the repo hook once per clone with `git config core.hooksPath .githooks` to reject `wip` commits missing the gate line.
 - **Scope prefixes** and **`## Blocked by`** live in issue titles and bodies — see `docs/agents/issue-tracker.md`.
 
 ## Prerequisites — verify before the first parallel run
@@ -25,10 +25,10 @@ The primary checkout (the repo root) is shared, and its `main` is the only copy 
 Cross-software only works if every tool has the same skills and the same abilities:
 
 - **Same skills, same version.** WorkBuddy reads `.workbuddy/skills/<name>/SKILL.md`, CodeBuddy Code reads `.codebuddy/skills/<name>/SKILL.md`; the `skills` CLI installs to `.agents/skills/` and links to Claude Code, Cline, Codex, Cursor and Copilot. Sync by copying, never symlinking, per `docs/agents/project-skills.md`. Verify with `npx skills@latest list --json`. A tool with an older `/implement` will not do the TDD → commit → review sequence the SOP assumes.
-- **Tracker access in every tool.** `gh` is not installed here; the REST API uses the PAT in the local git credential store (`docs/agents/issue-tracker.md`). Test one read-only API call *from inside each tool* before claiming anything — sandbox or credential isolation can make a tool unable to fetch, assign or close issues.
-- **Shell and git capability.** Each tool must be able to create worktrees, commit, and run both gate suites. Some tools sandbox writes outside the workspace or block network access by default.
+- **Tracker access in every tool.** `gh` is installed here; authenticate with `gh auth login` if needed (`docs/agents/issue-tracker.md`). Test one read-only call (`gh issue list -L 1`) *from inside each tool* before claiming anything — sandbox or credential isolation can make a tool unable to fetch, assign or close issues.
+- **Shell and git capability.** Each tool must be able to create worktrees, commit, and run both gate suites. Some tools sandbox writes outside the workspace or block network access by default. Run `git config core.hooksPath .githooks` in the clone so `wip(#N)` commits without `gates: red|green` are rejected locally.
 - **`.scratch/` is a frozen, read-only archive.** No tool may clean it up or edit the spec in place; spec changes get new tickets.
-- **Shared runtime resources.** Concurrent test runs can collide on fixed ports, dev databases or build caches. Give each tool isolated config or stagger the full-suite runs.
+- **Shared runtime resources.** Concurrent test runs can collide on fixed ports, dev databases or build caches. Give each tool isolated config or stagger the full-suite runs. Worktrees have no `backend/.venv` or `frontend/node_modules`: reuse the primary checkout's `backend/.venv/bin/python` (or create one), run `npm ci` inside the worktree's `frontend/`, point the backend at an isolated database with `ADAPTIVE_MATH_DB=/tmp/<worktree>.sqlite3`, and expect the dev server ports (8000/5173) to be shared.
 - **A backup integrator.** Name a second tool or yourself. If the sole integrator dies with ready branches waiting, nobody writes `main`.
 
 ## Phase 0 — freeze the boundary (serial, one unbroken window)

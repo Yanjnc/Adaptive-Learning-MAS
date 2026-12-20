@@ -15,18 +15,21 @@ disagrees with this file, this file wins and the doc is a bug.
 - **Orchestration**: hand-written agents — no LangGraph, AutoGen or CrewAI (ADR-0001).
 - **Issue tracker**: GitHub Issues — https://github.com/Yanjnc/Adaptive-Learning-MAS/issues
 - **Domain terms**: follow `GLOSSARY.md`; use 演示范围/完整范围 rather than MVP/full product.
+  Before UI or interaction changes, read `docs/adr/` and record any conflict or
+  re-evaluation trigger as a new ADR.
 
 ## Commands
 
-Frontend, from `frontend/`: `npm run dev`, `npm run type-check`, `npm run build`,
-`npm run preview`.
+Frontend, from `frontend/`: `npm run dev`, `npm run lint`, `npm run type-check`,
+`npm run build`, `npm run preview`, `npm run check:browser` (needs the dev server and
+backend running — see `frontend/e2e/README.md`).
 
 Backend, from `backend/`: activate first (`source .venv/bin/activate`), then
 `uvicorn app.main:app --reload --host 0.0.0.0 --port 8000`, `pytest -q`,
 `mypy --strict app tests`, `ruff check app tests`, `ruff format app tests`.
 
 **Quality gates** — backend: `pytest -q && mypy --strict app tests && ruff check app tests && ruff format --check app tests`;
-frontend: `npm run build` (includes type-check). `.github/workflows/quality.yml` runs
+frontend: `npm run build` (runs `lint` then type-check then build). `.github/workflows/quality.yml` runs
 both on every push to `main` and every pull request.
 
 ## Layout
@@ -38,6 +41,8 @@ backend/app/    api.py (learner HTTP API + streaming Q&A), coordinator.py (orche
                 providers/ (DeepSeek, retrying, fakes), data/ (config.json, knowledge_graph.json)
 backend/tests/  pytest suite
 frontend/src/   views/ (Practice, Analytics, Settings, Auth), api.ts (HTTP + SSE), styles.css
+frontend/e2e/   Playwright 浏览器走查夹具（见其 README）
+frontend/scripts/  check-ui-tokens.mjs（样式令牌与术语守卫）
 docs/adr/       architecture decisions;  docs/agents/  agent, domain and tracker conventions
 .scratch/       frozen phase-1 archive — read only
 ```
@@ -54,8 +59,9 @@ configs and keybindings are in `.vscode/` — that directory is their source of 
   `.claude/CLAUDE.md`. Claude Code reads this file only while none of those exists;
   Claude Code ≥ v2.1.277 reads `AGENTS.md` natively.
 - **Only the integrator writes `main`.** Work happens in a per-ticket worktree; never
-  commit or merge in a checkout you do not exclusively own. See
-  `docs/agents/cross-agent-parallel.md`.
+  commit or merge in a checkout you do not exclusively own. When the current session is
+  the integrator, writing `main` still needs the user's explicit approval for that
+  merge or push. See `docs/agents/cross-agent-parallel.md`.
 - **`.scratch/` is a frozen archive**: read only; new work items go to GitHub Issues.
 
 ## Agent skills

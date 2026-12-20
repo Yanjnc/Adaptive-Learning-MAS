@@ -278,7 +278,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 0.125rem;
-  background: #fff;
+  background: var(--panel);
 }
 .stat.wide { grid-column: span 2; }
 .stat-label { font-size: var(--meta); color: var(--text3); }

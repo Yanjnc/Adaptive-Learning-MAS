@@ -280,7 +280,7 @@ watch(
 .picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.375rem; }
 .point {
   display: flex; flex-direction: column; gap: 0.125rem; text-align: left;
-  border: 1px solid var(--line); border-radius: var(--r); background: #fff;
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--panel);
   padding: 0.5rem 0.625rem; min-height: 2.75rem; cursor: pointer; color: var(--text);
   font-size: var(--meta2);
 }

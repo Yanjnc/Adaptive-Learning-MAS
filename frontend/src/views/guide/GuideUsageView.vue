@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Token 统计页（#8 C）：总量卡片 + 按 agent 横条 + 按日柱条，纯 CSS，无图表库。
+ * Token 统计页（#8 C）：总量块 + 按 agent 横条 + 按日柱条，纯 CSS，无图表库。
  *
  * 三块聚合全是后端算好的（`GET /guide/token-stats`）：这里只回答「条多宽」与
  * 「叫什么名字」。横条按本组最大值归一，所以比的是 agent 之间的相对量级；
@@ -202,10 +202,10 @@ onMounted(() => {
 <style scoped>
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 0.5rem 0 0.75rem; }
 
-/* —— 总量卡片 —— */
+/* —— 总量块 —— */
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.5rem; }
 .stat {
-  border: 1px solid var(--line); border-radius: var(--r); background: #fff;
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--panel);
   padding: 0.625rem 0.75rem; display: flex; flex-direction: column; gap: 0.125rem;
 }
 .stat b { font-size: 1.25rem; font-variant-numeric: tabular-nums; }

@@ -9,6 +9,7 @@
 :root {
   --bg: #f6f8f4;
   --panel: #ffffff;
+  --panel-alt: #fafbfc;
   --on-primary: #ffffff;
   --text: #172f36;
   --text2: #587071;
@@ -58,6 +59,7 @@
   --backdrop: rgba(9, 47, 56, 0.38);
   --pop-shadow: rgba(9, 47, 56, 0.16);
   --sheet-pop-shadow: rgba(9, 47, 56, 0.2);
+  --trace-latest-bg: rgba(35, 131, 226, 0.04);
   --r: 0.75rem;
   --r-lg: 1.25rem;
   --meta: 0.8125rem;

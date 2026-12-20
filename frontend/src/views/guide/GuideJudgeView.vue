@@ -304,12 +304,12 @@ onMounted(() => {
   padding: 0.5rem 0.75rem;
   font-size: 1rem;
   min-height: 2.75rem;
-  background: #fff;
+  background: var(--panel);
   color: var(--text);
 }
 .hint { color: var(--text3); }
 
-.card { border: 1px solid var(--line); border-radius: var(--r-lg); background: #fff; margin: 0.75rem 0; }
+.card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); margin: 0.75rem 0; }
 .card-head {
   display: flex; align-items: center; gap: 0.625rem;
   padding: 0.625rem 0.875rem; border-bottom: 1px solid var(--line); font-size: 1rem;
@@ -329,7 +329,7 @@ onMounted(() => {
 .badge.ok { background: var(--ok-bg); color: var(--ok-t); border-color: transparent; }
 .badge.bad { background: var(--bad-bg); color: var(--bad-t); border-color: transparent; }
 .badge.warn { background: var(--tip-bg); color: var(--tip-t); border-color: transparent; }
-.badge.newest { background: var(--blue); border-color: transparent; color: #fff; font-weight: 600; }
+.badge.newest { background: var(--blue); border-color: transparent; color: var(--on-primary); font-weight: 600; }
 
 .traces { list-style: none; margin: 0; padding: 0; }
 .trace {
@@ -337,7 +337,7 @@ onMounted(() => {
   border-radius: var(--r); padding: 0.625rem 0.75rem; margin: 0 0 0.625rem;
 }
 /* 最新一行：评审视线先落在这里（「答题后时间线出现新行」）。 */
-.trace.latest { border-left-color: var(--blue); background: rgba(35, 131, 226, 0.04); }
+.trace.latest { border-left-color: var(--blue); background: var(--trace-latest-bg); }
 .trace-top { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.375rem; }
 .stamp { font-family: ui-monospace, monospace; font-size: 1rem; font-weight: 600; }
 

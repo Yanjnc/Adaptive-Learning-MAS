@@ -387,7 +387,7 @@ onMounted(() => {
 .avatar {
   width: 1.75rem; height: 1.75rem; flex: none;
   border: 1px solid var(--line); border-radius: var(--r);
-  display: flex; align-items: center; justify-content: center; background: #fff;
+  display: flex; align-items: center; justify-content: center; background: var(--panel);
 }
 .side-nav { display: flex; flex-direction: column; gap: 0.125rem; margin-top: 1rem; }
 .group-title { padding: 0.5rem 0.5rem 0.25rem; color: var(--text3); font-size: var(--meta); }

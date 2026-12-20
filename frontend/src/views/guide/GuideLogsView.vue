@@ -260,11 +260,11 @@ onMounted(() => {
 .row.open { background: var(--hover); }
 .mono { font-family: ui-monospace, monospace; }
 
-.detail-row td { background: #fafbfc; }
+.detail-row td { background: var(--panel-alt); }
 .detail { display: flex; flex-direction: column; gap: 0.25rem; }
 .detail-h { font-size: var(--meta); color: var(--text3); }
 .detail-body {
-  margin: 0; padding: 0.5rem 0.625rem; border-radius: var(--r); background: #fff;
+  margin: 0; padding: 0.5rem 0.625rem; border-radius: var(--r); background: var(--panel);
   border: 1px solid var(--line); white-space: pre-wrap; word-break: break-word;
   font-family: ui-monospace, monospace; font-size: var(--meta);
 }
