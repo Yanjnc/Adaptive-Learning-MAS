@@ -140,6 +140,8 @@ const tutorError = ref('')
 const tutorBusy = ref(false)
 /** 最近一次失败的提问：显示「重新提问」入口，重试时沿用原来的题目标识。 */
 const tutorFailedAsk = ref<{ message: string; questionId: string | null } | null>(null)
+/** 读屏状态通知：只在开始、首次收到片段、完成或失败时更新，不随每个片段播报。 */
+const tutorAnnouncement = ref('')
 const tutorLog = ref<HTMLElement | null>(null)
 const feedbackEl = ref<HTMLElement | null>(null)
 const answerInput = ref<HTMLInputElement | null>(null)
@@ -159,6 +161,10 @@ let tutorAbort: AbortController | null = null
  * 会把新请求刚设好的「接收中」关掉，气泡停在半句话上。
  */
 let latestAsk = 0
+/** 对话历史请求序号：换题或重拉历史后，旧请求的结果不能再覆盖新题的对话。 */
+let latestHistory = 0
+/** 解题步骤请求序号：换题后旧题迟到的步骤不能显示在新题反馈里。 */
+let latestSolution = 0
 
 const submitting = computed(() => phase.value === 'submitting')
 const isAnswered = computed(() => phase.value === 'correct' || phase.value === 'wrong')
@@ -171,9 +177,10 @@ function resetStreaming(): void {
   streamingText.value = ''
 }
 
-/** 换题/离开时取消 Tutor 请求：递增序号，旧请求的 finally 不再改动界面。 */
+/** 换题/离开时取消 Tutor 请求：递增序号，旧请求的收尾不再改动界面。 */
 function cancelTutorRequest(): void {
   latestAsk += 1
+  latestHistory += 1
   resetStreaming()
   tutorBusy.value = false
   tutorError.value = ''
@@ -209,7 +216,7 @@ watch(mobileTutorOpen, (open) => {
 })
 
 onBeforeUnmount(() => {
-  resetStreaming()
+  cancelTutorRequest()
   document.body.classList.remove('tutor-sheet-open')
   document.removeEventListener('keydown', onTutorKeyDown)
   narrowQuery?.removeEventListener('change', onNarrowChange)
@@ -392,6 +399,7 @@ async function loadNextQuestion(options: { focusAnswer?: boolean } = {}): Promis
   revealedSolution.value = ''
   solutionMissing.value = false
   solutionBusy.value = false
+  latestSolution += 1
   solutionError.value = ''
   submitError.value = ''
   loadError.value = ''
@@ -471,6 +479,9 @@ async function submitAnswer(): Promise<void> {
     cancelTutorRequest()
     tutorQuestionId.value = answered.id
     await loadTutorHistory()
+    // 等待历史期间学习者可能已经点了「继续下一题」：旧题的反馈与自动引导都不能再动新题。
+    if (lastAnswered.value?.id !== answered.id) return
+    if (phase.value !== 'correct' && phase.value !== 'wrong') return
     await focusFeedback()
     // 答错自动请 Tutor 引导一次；答对不打扰。
     if (!feedback.correct) void askTutor('')
@@ -503,9 +514,13 @@ async function toggleSolution(questionId: string): Promise<void> {
   if (solutionBusy.value) return
   solutionBusy.value = true
   solutionError.value = ''
+  const requestId = ++latestSolution
   try {
-    revealedSolution.value = await fetchSolution(learnerId, questionId)
+    const solution = await fetchSolution(learnerId, questionId)
+    if (requestId !== latestSolution || lastAnswered.value?.id !== questionId) return
+    revealedSolution.value = solution
   } catch (caught) {
+    if (requestId !== latestSolution || lastAnswered.value?.id !== questionId) return
     // 404 有两种语义（还没作答 / 题不存在或旧题没有步骤），后端把话说清了：
     // 优先显示响应体里的 detail，取不到才退回通用文案。
     if (caught instanceof SolutionError && caught.status === 404) {
@@ -514,21 +529,23 @@ async function toggleSolution(questionId: string): Promise<void> {
       solutionError.value = caught instanceof Error ? caught.message : '加载解题步骤失败'
     }
   } finally {
-    solutionBusy.value = false
+    if (requestId === latestSolution) solutionBusy.value = false
   }
 }
 
 async function loadTutorHistory(options: { keepStreaming?: boolean } = {}): Promise<void> {
+  const requestId = ++latestHistory
+  const targetQuestionId = tutorQuestionId.value
   try {
     const query =
-      tutorQuestionId.value === null
-        ? ''
-        : `?question_id=${encodeURIComponent(tutorQuestionId.value)}`
+      targetQuestionId === null ? '' : `?question_id=${encodeURIComponent(targetQuestionId)}`
     const response = await fetch(`/api/tutor${query}`, {
       headers: { 'X-Learner-Id': learnerId },
     })
     if (!response.ok) throw new Error(`加载对话失败（${response.status}）`)
     const loaded = (await response.json()) as TutorMessage[]
+    // 请求途中已经换题或又发起了新的历史请求：这份结果属于旧题，丢弃。
+    if (requestId !== latestHistory || targetQuestionId !== tutorQuestionId.value) return
     if (options.keepStreaming === true) {
       // 流式已收尾：历史接替临时气泡，不必先清空造成闪烁。
       tutorAbort = null
@@ -541,11 +558,15 @@ async function loadTutorHistory(options: { keepStreaming?: boolean } = {}): Prom
     tutorError.value = ''
     await scrollTutorToBottom()
   } catch (caught) {
+    if (requestId !== latestHistory || targetQuestionId !== tutorQuestionId.value) return
     tutorError.value = caught instanceof Error ? caught.message : '加载对话失败'
   }
 }
 
-async function askTutor(message: string): Promise<void> {
+async function askTutor(
+  message: string,
+  questionId: string | null = tutorQuestionId.value,
+): Promise<void> {
   const text = message.trim()
   tutorError.value = ''
   tutorFailedAsk.value = null
@@ -556,7 +577,9 @@ async function askTutor(message: string): Promise<void> {
   tutorAbort = controller
   tutorBusy.value = true
   streaming.value = true
-  const targetQuestionId = tutorQuestionId.value
+  tutorAnnouncement.value = '小芽正在想…'
+  let announcedDelta = false
+  const targetQuestionId = questionId
   // 学习者的话先上屏：流式期间也要看得见自己问了什么（历史收尾时会被库里的那条替换）。
   let optimistic: TutorMessage | null = null
   if (text !== '') {
@@ -568,6 +591,12 @@ async function askTutor(message: string): Promise<void> {
       learnerId,
       { message: text, question_id: targetQuestionId },
       (delta) => {
+        // 已被新请求取代或已换题：旧流的迟到片段绝不写进当前题的对话。
+        if (askId !== latestAsk) return
+        if (!announcedDelta) {
+          announcedDelta = true
+          tutorAnnouncement.value = '小芽正在回复…'
+        }
         streamingText.value += delta
         void scrollTutorToBottom()
       },
@@ -579,6 +608,8 @@ async function askTutor(message: string): Promise<void> {
     streaming.value = false
     // 收尾后重拉历史：库里的那条才是权威（含 degraded 与时间戳），也顺带覆盖幂等路径。
     await loadTutorHistory({ keepStreaming: true })
+    if (askId !== latestAsk) return
+    tutorAnnouncement.value = '小芽回复完成。'
   } catch (caught) {
     if (optimistic !== null) {
       tutorMessages.value = tutorMessages.value.filter((entry) => entry !== optimistic)
@@ -587,13 +618,14 @@ async function askTutor(message: string): Promise<void> {
     if (caught instanceof DOMException && caught.name === 'AbortError') return
     if (askId !== latestAsk) return
     streamingText.value = ''
-    tutorFailedAsk.value = { message: text, questionId: targetQuestionId }
     // 题目找不到了（换了库或 ID 失效）：说清原因，别让它冒充成一次普通的提问失败。
     if (caught instanceof TutorStreamError && caught.status === 404) {
       tutorError.value = '这道题已经找不到了，刷新页面就能继续就当前题提问。'
     } else {
+      tutorFailedAsk.value = { message: text, questionId: targetQuestionId }
       tutorError.value = caught instanceof Error ? caught.message : '提问失败'
     }
+    tutorAnnouncement.value = `小芽回复失败：${tutorError.value}`
   } finally {
     // 只有仍是最新那次提问才收尾，避免被取代的旧请求把新请求的「接收中」关掉。
     if (askId === latestAsk) {
@@ -623,7 +655,7 @@ async function askPrompt(text: string): Promise<void> {
 async function retryTutor(): Promise<void> {
   const failed = tutorFailedAsk.value
   if (failed === null || tutorBusy.value) return
-  await askTutor(failed.message)
+  await askTutor(failed.message, failed.questionId)
   await nextTick()
   tutorInput.value?.focus()
 }
@@ -831,6 +863,8 @@ async function scrollTutorToBottom(): Promise<void> {
               ref="tutorTriggerEl"
               class="link-btn tutor-trigger"
               type="button"
+              aria-controls="tutor-panel"
+              :aria-expanded="narrow ? mobileTutorOpen : undefined"
               @click="handleTutorHelp"
             >
               <span class="mobile-buddy" aria-hidden="true">
@@ -905,6 +939,7 @@ async function scrollTutorToBottom(): Promise<void> {
       </section>
 
       <aside
+        id="tutor-panel"
         ref="tutorPanel"
         class="companion"
         :class="{ 'sheet-open': mobileTutorOpen }"
@@ -912,6 +947,7 @@ async function scrollTutorToBottom(): Promise<void> {
         :role="mobileTutorOpen ? 'dialog' : undefined"
         :aria-modal="mobileTutorOpen ? 'true' : undefined"
       >
+        <p class="sr-only" role="status" aria-live="polite">{{ tutorAnnouncement }}</p>
         <button
           ref="tutorBackBtn"
           class="back-btn"
@@ -966,7 +1002,14 @@ async function scrollTutorToBottom(): Promise<void> {
           </div>
         </div>
 
-        <div ref="tutorLog" class="chat" role="region" aria-label="本题对话" tabindex="0">
+        <div
+          ref="tutorLog"
+          class="chat"
+          role="region"
+          aria-label="本题对话"
+          :aria-busy="streaming"
+          tabindex="0"
+        >
           <p v-if="degradedVisible" class="degraded-note">{{ DEGRADED_NOTES.tutor }}</p>
           <div class="bubble tutor greeting">
             <strong>你好，我是小芽！</strong>
@@ -998,7 +1041,7 @@ async function scrollTutorToBottom(): Promise<void> {
             <span v-if="streamingText === ''" class="dim">正在想…</span>{{ streamingText
             }}<span v-if="streaming" class="cursor" aria-hidden="true">▍</span>
           </div>
-          <p v-if="streaming" class="reply-state" role="status">
+          <p v-if="streaming" class="reply-state">
             {{ streamingText === '' ? '小芽正在想…' : '小芽正在回复…' }}
           </p>
           <p v-if="tutorError" class="error tutor-error" role="alert">{{ tutorError }}</p>
