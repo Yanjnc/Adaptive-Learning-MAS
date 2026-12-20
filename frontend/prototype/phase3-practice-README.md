@@ -6,6 +6,7 @@
 - 或在 `frontend/` 运行 `npm run prototype:practice`，浏览器打开 `http://localhost:5173/prototype/phase3-practice.html`。
 - 桌面和手机模拟器底部的「原型」条可切换 A/B/C；也可使用左右方向键（焦点在输入框时不会切换）。分享链接可带 `?variant=A`、`B` 或 `C`。
 - 原型数据保存在内存，刷新会重新开始。点底部调节图标可选演示提交失败、过期题、无步骤和 Tutor 失败／备用提示；选项仅模拟一次。
+- 首题 `38 + 27`，正确答案是 **65**。
 
 ## 变体
 
