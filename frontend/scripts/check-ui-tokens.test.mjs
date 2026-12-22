@@ -93,6 +93,48 @@ test('Vue 模板文案中的「卡片」仍被拦截', () => {
   assert.match(result.stderr, /卡片/);
 });
 
+test('Vue script setup 中 TypeScript 普通字符串的「卡片」不误报', () => {
+  const result = runGuard({
+    'Demo.vue': [
+      '<template><div>普通文本</div></template>',
+      '<script setup lang="ts">',
+      "const label = '卡片';",
+      '</script>',
+      '',
+    ].join('\n'),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /检查通过/);
+});
+
+test('Vue 单行 script 中 TypeScript 普通字符串的「卡片」不误报', () => {
+  const result = runGuard({
+    'Demo.vue': [
+      '<template><div>普通文本</div></template>',
+      '<script setup lang="ts">const label = \'卡片\';</script>',
+      '',
+    ].join('\n'),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /检查通过/);
+});
+
+test('Vue script setup 注释中的「卡片」仍被拦截', () => {
+  const result = runGuard({
+    'Demo.vue': [
+      '<template><div>普通文本</div></template>',
+      '<script setup lang="ts">',
+      '// 卡片',
+      'const label = 1;',
+      '</script>',
+      '',
+    ].join('\n'),
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Demo\.vue:3:/);
+  assert.match(result.stderr, /卡片/);
+});
+
 test('合法令牌定义与引用通过', () => {
   const result = runGuard({
     'styles.css': [':root {', '  --brand: #00796b;', '}', ''].join('\n'),
