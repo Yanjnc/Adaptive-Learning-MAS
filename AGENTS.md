@@ -32,6 +32,9 @@ Backend, from `backend/`: activate first (`source .venv/bin/activate`), then
 frontend: `npm run build` (runs `lint` then type-check then build). `.github/workflows/quality.yml` runs
 both on every push to `main` and every pull request.
 
+**Commit hook** — enable once per clone: `git config core.hooksPath .githooks`; `wip(#N)`
+commits must include a `gates: red|green` line (see `docs/agents/cross-agent-parallel.md`).
+
 ## Layout
 
 ```
