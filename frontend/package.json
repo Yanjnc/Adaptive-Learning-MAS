@@ -8,7 +8,7 @@
     "prototype": "vite --open /prototype/mvp-ui.html",
     "prototype:practice": "vite --open /prototype/phase3-practice.html",
     "build": "npm run lint && npm run type-check && vite build",
-    "lint": "node scripts/check-ui-tokens.mjs",
+    "lint": "node scripts/check-ui-tokens.mjs && node --test scripts/check-ui-tokens.test.mjs",
     "type-check": "vue-tsc --noEmit",
     "check:browser": "node e2e/check24.cjs && node e2e/check24-extra.cjs && node e2e/check25.cjs",
     "preview": "vite preview"
