@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { launch } = require('./browser.cjs');
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:5173/';
@@ -98,7 +99,7 @@ async function waitReady(page) {
     await page.locator('.site-nav button', { hasText: '练习' }).click();
     await waitReady(page);
     await page.waitForFunction(() => document.activeElement?.tagName === 'H1');
-    await page.screenshot({ path: 'practice24-desktop.png', fullPage: true });
+    await page.screenshot({ path: path.join(__dirname, 'practice24-desktop.png'), fullPage: true });
 
     // ---------- Mobile correct flow + Tutor sheet ----------
     const mobile = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -115,7 +116,7 @@ async function waitReady(page) {
     assert.equal(await mpage.locator('.site-header').getAttribute('inert'), '');
     assert.equal(await mpage.locator('.sheet').getAttribute('inert'), '');
     assert.ok((await mpage.locator('.companion.sheet-open .tutor-target').innerText()).includes(mstem1));
-    await mpage.screenshot({ path: 'practice24-mobile-tutor.png', fullPage: false });
+    await mpage.screenshot({ path: path.join(__dirname, 'practice24-mobile-tutor.png'), fullPage: false });
     await mpage.locator('.companion.sheet-open .back-btn').click();
     await mpage.waitForSelector('.companion.sheet-open', { state: 'detached', timeout: 5000 }).catch(() => {});
     assert.equal(await mpage.locator('.companion.sheet-open').count(), 0);
@@ -127,7 +128,7 @@ async function waitReady(page) {
     await mpage.locator('.primary-btn').click();
     await mpage.waitForSelector('.feedback.ok', { timeout: 15000 });
     assert.ok((await mpage.locator('.feedback.ok').innerText()).includes('答对了！'));
-    await mpage.screenshot({ path: 'practice24-mobile-correct.png', fullPage: true });
+    await mpage.screenshot({ path: path.join(__dirname, 'practice24-mobile-correct.png'), fullPage: true });
     // 软键盘/矮视口下主要控件仍可到达
     await mpage.setViewportSize({ width: 390, height: 520 });
     const overflow2 = await mpage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

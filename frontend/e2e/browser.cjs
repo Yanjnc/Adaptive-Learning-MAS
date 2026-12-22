@@ -1,14 +1,30 @@
+const os = require('node:os');
 const path = require('node:path');
-const { mkdirSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, rmSync } = require('node:fs');
+
+let chromium;
+try {
+  ({ chromium } = require('playwright'));
+} catch (error) {
+  if (error && error.code === 'MODULE_NOT_FOUND') {
+    console.error(
+      '缺少浏览器走查夹具依赖 playwright。请先在 frontend/e2e 目录执行 `npm ci` 安装夹具依赖后重试。',
+    );
+    process.exit(1);
+  }
+  throw error;
+}
 
 const home = path.join(__dirname, 'runtime');
 mkdirSync(home, { recursive: true, mode: 0o700 });
+// Chrome 的 SingletonSocket 放在 TMPDIR 下，路径过长会启动失败，用短临时目录。
+const tmp = mkdtempSync(path.join(os.tmpdir(), 'ame2e-'));
+process.on('exit', () => rmSync(tmp, { recursive: true, force: true }));
 const env = {
-  HOME: home, TMPDIR: home, XDG_CACHE_HOME: path.join(home, 'cache'),
+  HOME: home, TMPDIR: tmp, XDG_CACHE_HOME: path.join(home, 'cache'),
   XDG_CONFIG_HOME: path.join(home, 'config'), PATH: '/usr/bin:/bin', LANG: 'C.UTF-8',
 };
 Object.assign(process.env, env);
-const { chromium } = require('playwright');
 
 function launch() {
   return chromium.launch({
