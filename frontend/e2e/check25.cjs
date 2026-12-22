@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { launch } = require('./browser.cjs');
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:5173/';
@@ -117,7 +118,7 @@ async function waitTutorDone(page) {
       const steps2 = (await page.locator('.feedback .steps').innerText()).trim();
       assert.notEqual(steps2, steps1);
       assert.ok(!steps2.includes(stem1));
-      await page.screenshot({ path: 'practice25-desktop-wrong.png', fullPage: true });
+      await page.screenshot({ path: path.join(__dirname, 'practice25-desktop-wrong.png'), fullPage: true });
       assert.deepEqual(errors, []);
       await ctx.close();
     }
@@ -141,7 +142,7 @@ async function waitTutorDone(page) {
       // 等待自动引导在面板中可见
       await waitTutorDone(page);
       assert.ok((await page.locator('.companion.sheet-open .chat').innerText()).includes(TUTOR_TEXT));
-      await page.screenshot({ path: 'practice25-mobile-tutor-wrong.png', fullPage: false });
+      await page.screenshot({ path: path.join(__dirname, 'practice25-mobile-tutor-wrong.png'), fullPage: false });
       // Escape 关闭并返回触发按钮
       await page.keyboard.press('Escape');
       await page.waitForFunction(() => !document.querySelector('.companion.sheet-open'));
@@ -176,7 +177,7 @@ async function waitTutorDone(page) {
       assert.equal(await page.locator('.companion.sheet-open .send-btn').isDisabled(), false);
       await page.locator('.companion.sheet-open .send-btn').click();
       await page.waitForSelector('.companion.sheet-open .streaming-bubble', { timeout: 5000 });
-      await page.screenshot({ path: 'practice25-mobile-large-keyboard.png', fullPage: false });
+      await page.screenshot({ path: path.join(__dirname, 'practice25-mobile-large-keyboard.png'), fullPage: false });
       await ctx.close();
     }
 
