@@ -34,11 +34,11 @@ npm run check            # 依次跑 check24、check24-extra、check25
 # 或只跑一个：npm run check25
 ```
 
-页面地址默认 `http://127.0.0.1:5173/`，可用 `BASE_URL` 覆盖。截图写到当前目录的 `practice*.png`，已加入 `.gitignore`。
+页面地址默认 `http://127.0.0.1:5173/`，可用 `BASE_URL` 覆盖。截图写到夹具目录的 `practice*.png`，已加入 `.gitignore`。
 
 ## 文件
 
-- `browser.cjs`：启动器；把 HOME/TMPDIR/XDG 指向 `runtime/`，保证一次性浏览器配置。
+- `browser.cjs`：启动器；把 HOME/XDG 指向 `runtime/`、TMPDIR 指向短临时目录，保证一次性浏览器配置并避开 Chrome 套接字路径上限。
 - `check24.cjs`：答对动线、导航 `aria-current`、手机 Tutor 面板与焦点。
 - `check24-extra.cjs`：大字号、矮视口、减少动态效果、沉浸入口。
 - `check25.cjs`：答错后 Tutor 引导、切题隔离、流式状态与读屏播报。

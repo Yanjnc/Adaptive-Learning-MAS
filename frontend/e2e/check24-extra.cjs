@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { launch } = require('./browser.cjs');
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:5173/';
@@ -147,7 +148,7 @@ const BASE = process.env.BASE_URL || 'http://127.0.0.1:5173/';
       const anim = await page.locator('.feedback.ok').evaluate((el) => getComputedStyle(el).animationName);
       assert.equal(anim, 'none');
       assert.equal(await page.evaluate(() => document.activeElement?.className?.includes('feedback')), true);
-      await page.screenshot({ path: 'practice24-320-large-reduced.png', fullPage: true });
+      await page.screenshot({ path: path.join(__dirname, 'practice24-320-large-reduced.png'), fullPage: true });
       await ctx.close();
     }
 
